@@ -638,8 +638,9 @@ def _render_micro(vm, p, scale, hovered):
             y += h + (4 if idx < len(cards) - 1 else 0)
 
     egress = vm.get("egress") or ""
-    if egress:
-        y += 17
+    eg_lines = [ln.strip() for ln in egress.splitlines() if ln.strip()][:2]
+    if eg_lines:
+        y += 6 + len(eg_lines) * 13
     H = int(math.ceil(y + M))
     pw, ph = int(round(W * ss)), int(round(H * ss))
     img = _draw_bg(pw, ph, p, ss)
@@ -808,9 +809,12 @@ def _render_micro(vm, p, scale, hovered):
                 sub_line = _ellipsize(draw, " · ".join(sub_parts), f_sub, (inner_w - 14) * ss)
                 draw.text(((M + 8) * ss, (ry + 27) * ss), sub_line, font=f_sub, fill=_rgb(p["FG_DIM"]))
 
-    if egress:
-        eg = _ellipsize(draw, egress, f_sub, inner_w * ss)
-        draw.text(((M + 2) * ss, (H - M - 13) * ss), eg, font=f_sub, fill=_rgb(p["FG_DIM"]))
+    if eg_lines:
+        ey = H - M - len(eg_lines) * 13
+        for idx_l, ln in enumerate(eg_lines):
+            eg = _ellipsize(draw, ln, f_sub, (inner_w - 4) * ss)
+            draw.text(((M + 3) * ss, (ey + idx_l * 13) * ss), eg, font=f_sub,
+                      fill=_rgb(p["FG_SUB"] if idx_l == 0 else p["FG_DIM"]))
 
     return _finalize(img, W, H, scale, hit_boxes)
 
@@ -917,8 +921,9 @@ def _render_bento(vm, p, scale, hovered):
     if not layout_rows:
         body_h = 110
     egress = vm.get("egress") or ""
-    footer_h = 22 if egress else 0
-    H = int(math.ceil(M + header_h + body_h + (8 if footer_h else 0) + footer_h + M))
+    eg_lines = [ln.strip() for ln in egress.splitlines() if ln.strip()][:2]
+    footer_h = (len(eg_lines) * 14 + 4) if eg_lines else 0
+    H = int(math.ceil(M + header_h + body_h + (6 if footer_h else 0) + footer_h + M))
 
     pw, ph = int(round(W * ss)), int(round(H * ss))
     img = _draw_bg(pw, ph, p, ss)
@@ -1010,11 +1015,14 @@ def _render_bento(vm, p, scale, hovered):
                 _draw_bento_deepseek(img, rcards[0], M, cur_y, inner_w, rh, p, style, ss)
             cur_y += rh + GAP
 
-    if egress:
+    if eg_lines:
         draw = ImageDraw.Draw(img, "RGBA")
         f_eg = _font("cjk", 8.5 * ss)
-        eg = _ellipsize(draw, egress, f_eg, inner_w * ss)
-        draw.text(((M + 4) * ss, (H - M - 16) * ss), eg, font=f_eg, fill=_rgb(p["FG_DIM"]))
+        ey = H - M - len(eg_lines) * 14
+        for idx_l, ln in enumerate(eg_lines):
+            eg = _ellipsize(draw, ln, f_eg, (inner_w - 8) * ss)
+            draw.text(((M + 4) * ss, (ey + idx_l * 14) * ss), eg, font=f_eg,
+                      fill=_rgb(p["FG_SUB"] if idx_l == 0 else p["FG_DIM"]))
 
     return _finalize(img, W, H, scale, hit_boxes)
 
@@ -1232,14 +1240,17 @@ def _render_dock(vm, p, scale, hovered):
         W = M * 2 + SPINE_W + GAP + sum(mw for _, mw in modules) + max(0, len(modules) - 1) * GAP
 
     max_pills = max((len(c.get("pills") or []) for c, _ in modules if c["kind"] == "flagship"), default=0)
-    H = 98 + max(0, min(3, max_pills) - 2) * 12
+    egress = vm.get("egress") or ""
+    eg_line = " · ".join(ln.strip() for ln in egress.splitlines() if ln.strip())
+    body_h = 98 + max(0, min(3, max_pills) - 2) * 12
+    H = body_h + (17 if eg_line else 0)
     pw, ph = int(round(W * ss)), int(round(H * ss))
     img = _draw_bg(pw, ph, p, ss)
     draw = ImageDraw.Draw(img, "RGBA")
     hit_boxes = []
 
     # Left vertical control spine
-    _draw_card_surface(img, (M * ss, M * ss, (M + SPINE_W) * ss, (H - M) * ss), p, None, ss, compact=True)
+    _draw_card_surface(img, (M * ss, M * ss, (M + SPINE_W) * ss, (body_h - M) * ss), p, None, ss, compact=True)
     draw = ImageDraw.Draw(img, "RGBA")
     st_tone = vm.get("status_tone", "ok")
     dot_hex = p["DANGER"] if st_tone == "error" else (p["WARNING"] if st_tone == "busy" else p["RADAR_DOWN"])
@@ -1256,13 +1267,13 @@ def _render_dock(vm, p, scale, hovered):
 
     # Horizontal provider modules
     cur_x = M + SPINE_W + GAP
-    mh = H - M * 2
+    mh = body_h - M * 2
     f_b = _font(_label_role(style, bold=True), 10.0 * ss)
     f_num = _font(_num_role(style), 18.5 * ss)
     f_sub = _font("cjk", 8.2 * ss)
 
     if not modules:
-        _draw_card_surface(img, (cur_x * ss, M * ss, (W - M) * ss, (H - M) * ss), p, None, ss, compact=True)
+        _draw_card_surface(img, (cur_x * ss, M * ss, (W - M) * ss, (body_h - M) * ss), p, None, ss, compact=True)
         draw = ImageDraw.Draw(img, "RGBA")
         draw.text(((cur_x + 12) * ss, (M + 20) * ss), "暂无启用的监控源", font=f_b, fill=_rgb(p["FG_TEXT"]))
         cw_l, ch_l = 96, 22
@@ -1377,6 +1388,11 @@ def _render_dock(vm, p, scale, hovered):
                           font=f_sub, fill=_rgb(p["FG_DIM"]))
 
         cur_x += mw + GAP
+
+    if eg_line:
+        draw = ImageDraw.Draw(img, "RGBA")
+        eg = _ellipsize(draw, eg_line, f_sub, (W - M * 2 - 4) * ss)
+        draw.text(((M + 2) * ss, (body_h - 1) * ss), eg, font=f_sub, fill=_rgb(p["FG_SUB"]))
 
     return _finalize(img, W, H, scale, hit_boxes)
 
