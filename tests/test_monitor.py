@@ -656,7 +656,10 @@ class UITests(unittest.TestCase):
         return next((p for p in self._card(cid).get('pills', []) if needle in p['text']), None)
 
     def test_egress_requires_opt_in_and_stays_out_of_diagnostics(self):
+        from widget_canvas_ui import render_cockpit
         a = self.app
+        a.tray_controller.icon = Mock(title='', visible=True)
+        a.tray_controller.image = Mock(return_value='image')
         with patch.object(monitor, 'QueryProcess') as process:
             a._poll_egress()
             process.assert_not_called()
@@ -671,6 +674,14 @@ class UITests(unittest.TestCase):
             worker.close.assert_called_once()
         self.assertIn('8.8.8.8', a.view_model['egress'])
         self.assertIn('加利福尼亚州', a.view_model['egress'])
+        self.assertIn('8.8.8.8', a.tray_controller.icon.title)
+        self.assertIn('加利福尼亚州', a.tray_controller.icon.title)
+        self.assertLessEqual(len(a.tray_controller.icon.title), 127)
+        for lay in monitor.LAYOUT_ORDER:
+            _, _, lh_with, _ = render_cockpit(a.view_model, a.theme, scale=1.0, layout_name=lay)
+            vm_empty = dict(a.view_model, egress='')
+            _, _, lh_without, _ = render_cockpit(vm_empty, a.theme, scale=1.0, layout_name=lay)
+            self.assertGreater(lh_with, lh_without, lay)
         a._write_debug()
         self.assertNotIn('8.8.8.8', Path(monitor.DEBUG_FILE).read_text(encoding='utf-8'))
 

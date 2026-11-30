@@ -1066,6 +1066,7 @@ class App:
         self.layout = resolve_layout(CFG.get("layout", DEFAULT_LAYOUT))
         self._acrylic_on = False
         self._egress_text = ""
+        self._tray_base_title = ""
         self._status_text = "初始化…"
         self._status_override = ""
         self.view_model = {"status_text": "初始化…", "status_tone": "busy", "cards": [], "egress": ""}
@@ -1301,6 +1302,17 @@ class App:
         self._rebuild_tray_menu()
         self._update_tray()
 
+    def _set_tray_title(self, base_title):
+        self._tray_base_title = base_title
+        egress = (getattr(self, "_egress_text", "") or "").strip()
+        if egress:
+            egress_line = " · ".join(part.strip() for part in egress.splitlines() if part.strip())
+            title = f"{base_title}\n{egress_line}"[:127]
+        else:
+            title = base_title[:127]
+        if self.tray_controller.icon.title != title:
+            self.tray_controller.icon.title = title
+
     def _update_tray(self):
         if self.tray_controller.icon is None or self._closed:
             return
@@ -1308,7 +1320,7 @@ class App:
             if self.tray_controller.last_value != ('no_percentage',):
                 self.tray_controller.icon.icon = self.tray_controller.image(None)
                 self.tray_controller.last_value = ('no_percentage',)
-            self.tray_controller.icon.title = 'AI 额度监控 · 点击打开'
+            self._set_tray_title('AI 额度监控 · 点击打开')
             return
         metric = CFG.get("tray_metric", "cw_pct")
         value = self.data.get(metric)
@@ -1334,8 +1346,7 @@ class App:
         period = '今日估算（非账单）' if amount else '每周' if 'w_' in metric else '5小时'
         provider = 'DeepSeek' if amount else 'Antigravity' if source == 'antigravity' else source.title()
         title = f"{provider} {period} {shown} | {'旧数据' if stale else '更新'} {when}"
-        if self.tray_controller.icon.title != title:
-            self.tray_controller.icon.title = title
+        self._set_tray_title(title)
 
     def _alpha_step(self, delta):
         self.alpha_val = max(40, min(100, self.alpha_val + delta))
@@ -1495,9 +1506,10 @@ class App:
 
     def _set_egress(self, text):
         self._egress_text = text or ""
-        self._render()
         if self.root.state() != 'withdrawn':
+            self._render()
             self._fit()
+        self._update_tray()
 
     def _check_egress(self):
         if self._closed or self._egress_worker is not None:
@@ -1783,7 +1795,7 @@ class App:
                 "active": [name for name, state in self.scheduler.states.items() if state["worker"]],
                 "tray": {"available": bool(self.tray_controller.icon and self.tray_controller.icon.visible),
                          "state": self.tray_controller.state,
-                         "title": self.tray_controller.icon.title if self.tray_controller.icon else None}})
+                         "title": (self._tray_base_title or self.tray_controller.icon.title) if self.tray_controller.icon else None}})
         except Exception:
             pass
 
