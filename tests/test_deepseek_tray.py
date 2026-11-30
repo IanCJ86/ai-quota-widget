@@ -52,8 +52,12 @@ class MoneyIconTests(unittest.TestCase):
 
 class DshOnlyTests(unittest.TestCase):
     def test_public_labels(self):
-        self.assertEqual(self.app.row_labels['cr_main'][0].cget('text'), 'Tibo雷达')
-        self.assertEqual(self.app.row_labels['ds'][0].cget('text'), '账号余额')
+        self.app.show_codex.set(True)
+        self.app._apply_visibility(persist=False)
+        cards = {c['id']: c for c in self.app.view_model['cards']}
+        self.assertIn('codex', cards)
+        self.assertTrue(any('Tibo' in p['text'] for p in cards['codex']['pills']))
+        self.assertEqual(cards['deepseek']['brand'], 'DeepSeek')
 
     def setUp(self):
         self.fixture=fixtures.UITests();self.fixture.setUp();self.app=self.fixture.app
@@ -112,10 +116,10 @@ class DshOnlyTests(unittest.TestCase):
         p=monitor.THEMES['glass']
         self.assertFalse(a._acrylic_on)
         self.assertEqual(a.root.attributes('-transparentcolor'),'')
-        self.assertEqual(a.section_titles['DeepSeek'].cget('fg'),p['BRANDS']['DeepSeek'])
-        self.assertEqual(a.section_renews['DeepSeek'].cget('fg'),p['DEEPSEEK_SOFT'])
-        self.assertEqual(a.rows['ds'][0].cget('fg'),p['FG_TEXT'])
-        self.assertIn(a.rows['ds'][1].cget('fg'),(p['RADAR_DOWN'],p['DANGER'],p['FG_DIM']))
+        self.assertEqual(a.root.cget('bg'),p['BG'])
+        self.assertEqual(a.theme_painter.canvas.cget('bg'),p['BG'])
+        ds_card=next(c for c in a.view_model['cards'] if c['id']=='deepseek')
+        self.assertIn('¥102.23', ds_card['balance_text'])
         self.assertNotEqual(p['FG_DIM'],p['FG_TEXT'])
 
     def test_debug_tray_registration_state_updates_without_query(self):

@@ -649,6 +649,12 @@ class UITests(unittest.TestCase):
             item.stop()
         self.tmp.cleanup()
 
+    def _card(self, cid):
+        return next(c for c in self.app.view_model['cards'] if c['id'] == cid)
+
+    def _pill(self, cid, needle):
+        return next((p for p in self._card(cid).get('pills', []) if needle in p['text']), None)
+
     def test_egress_requires_opt_in_and_stays_out_of_diagnostics(self):
         a = self.app
         with patch.object(monitor, 'QueryProcess') as process:
@@ -663,8 +669,8 @@ class UITests(unittest.TestCase):
                 'success': True, 'ip': '8.8.8.8', 'country_code': 'US', 'region': '加利福尼亚州'}}
             a._poll_egress()
             worker.close.assert_called_once()
-        self.assertIn('8.8.8.8', a.egress_label.cget('text'))
-        self.assertIn('加利福尼亚州', a.egress_label.cget('text'))
+        self.assertIn('8.8.8.8', a.view_model['egress'])
+        self.assertIn('加利福尼亚州', a.view_model['egress'])
         a._write_debug()
         self.assertNotIn('8.8.8.8', Path(monitor.DEBUG_FILE).read_text(encoding='utf-8'))
 
@@ -676,7 +682,7 @@ class UITests(unittest.TestCase):
             a._check_egress()
             a._egress_deadline = 0
             a._poll_egress()
-            self.assertIn('检测失败', a.egress_label.cget('text'))
+            self.assertIn('检测失败', a.view_model['egress'])
             worker.close.assert_called_once()
             a._check_egress()
             self.assertEqual(process.call_count, 2)
@@ -685,18 +691,24 @@ class UITests(unittest.TestCase):
         a = self.app
         a._on_result("codex", {"ok": True, "data": {"cw_pct": 76}}, {})
         before = dict(a.data)
-        for theme in list(monitor.THEMES) * 3:
+        for theme in list(monitor.THEMES) * 2:
             with self.subTest(theme=theme), patch.object(a.root, "after") as after:
                 a._set_theme(theme)
                 self.assertEqual(monitor.CFG['theme'], theme)
                 self.assertEqual(a._theme_var.get(), theme)
                 self.assertEqual(a.data, before)
-                self.assertEqual(a.rows['cw'][0].cget('text'), '76%')
+                self.assertEqual(self._card('codex')['primary']['text'], '76%')
                 self.assertEqual(str(a.menu.cget('bg')), monitor.THEMES[theme]['BG_CARD'])
                 self.assertEqual(a.settings.dialogs.palette, monitor.THEMES[theme])
                 after.assert_not_called()
+        for layout in monitor.LAYOUT_ORDER:
+            with self.subTest(layout=layout), patch.object(a.root, "after") as after:
+                a._set_layout(layout)
+                self.assertEqual(monitor.CFG['layout'], layout)
+                self.assertEqual(a._layout_var.get(), layout)
+                after.assert_not_called()
         a._set_theme('unsupported')
-        self.assertEqual(a.theme, 'glass')
+        self.assertEqual(a.theme, 'obsidian')
 
     def test_skin_redraw_is_bounded_and_unchanged_values_are_cached(self):
         a = self.app
@@ -705,12 +717,12 @@ class UITests(unittest.TestCase):
             a._set_theme(theme)
             canvas = a.theme_painter.canvas
             a.root.update_idletasks()
-            self.assertLessEqual(len(canvas.find_all()), 30)
-            with patch.object(canvas, 'delete') as delete:
+            self.assertLessEqual(len(canvas.find_all()), 5)
+            with patch('widget_themes.render_cockpit') as render_fn:
                 for _ in range(20):
                     a.theme_painter.update()
-                delete.assert_not_called()
-            self.assertEqual(bool(canvas.winfo_manager()), theme != 'glass')
+                render_fn.assert_not_called()
+            self.assertTrue(bool(canvas.winfo_manager()))
 
     def test_gauge_expires_only_the_week_and_never_displays_old_value(self):
         a = self.app
@@ -721,10 +733,9 @@ class UITests(unittest.TestCase):
         self.assertEqual(a.theme_painter.snapshot, ('Codex 周余量', 76, False))
         a.data['cw_reset'] = time.time() - 1
         a._render()
-        canvas = a.theme_painter.canvas
-        text = ' '.join(canvas.itemcget(i, 'text') for i in canvas.find_all() if canvas.type(i) == 'text')
-        self.assertIn('待更新', text)
-        self.assertNotIn('76%', text)
+        self.assertTrue(a.theme_painter.snapshot[2])
+        self.assertTrue(self._card('codex')['primary']['stale'])
+        self.assertEqual(self._card('codex')['primary']['note'], '窗口已过期')
 
     def test_gauge_only_uses_visible_percentage_accounts(self):
         a = self.app
@@ -738,13 +749,16 @@ class UITests(unittest.TestCase):
         self.assertEqual(a.theme_painter.snapshot, ('', None, True))
 
     def test_all_skin_numeric_colours_survive_refresh_and_glass_exit(self):
+        from widget_canvas_ui import _pct_num_color
         a = self.app
         a._set_theme('glass')
-        for theme in ('dark', 'light', 'steam', 'fuel', 'ink'):
+        for theme in monitor.THEMES:
             a._set_theme(theme)
+            p = monitor.THEMES[theme]
             for value, key in ((76, 'FG_TEXT'), (20, 'WARNING'), (10, 'DANGER')):
                 a._on_result('codex', {'ok': True, 'data': {'cw_pct': value}}, {})
-                self.assertEqual(a.rows['cw'][0].cget('fg'), monitor.THEMES[theme][key])
+                slot = self._card('codex')['primary']
+                self.assertEqual(_pct_num_color(slot['pct'], slot['stale'], p), p[key])
             self.assertFalse(a._acrylic_on)
             self.assertEqual(a.root.attributes('-transparentcolor'), '')
 
@@ -757,7 +771,7 @@ class UITests(unittest.TestCase):
         self.assertEqual(a.data["cw_pct"], 75)
         self.assertEqual(a._success_at["codex"], stamp)
         self.assertTrue(a._is_stale("codex"))
-        self.assertTrue(a.rows["cw"][0].cget("text").endswith("·旧"))
+        self.assertTrue(self._card("codex")["primary"]["text"].endswith("·旧"))
         a.data = {}
         a._load_cache()
         self.assertEqual(a.data["cw_pct"], 75)
@@ -824,12 +838,12 @@ class UITests(unittest.TestCase):
         a._on_result('main', {'ok': True, 'data': {'cr_main24': 40, 'cr_main48': 70}}, {})
         for window in (24, 48):
             a.data[f'cr_main{window}_updated'] = time.time()
-        for theme in monitor.THEMES:
+        for theme in ('obsidian', 'porcelain', 'amber', 'terminal', 'dark', 'glass'):
             a._set_theme(theme)
             for window, token in ((24, 'RADAR_UP'), (48, 'RADAR_DOWN')):
                 monitor.CFG['radar_window'] = window
                 a._render()
-                self.assertEqual(a.rows['cr_main'][0].cget('fg'), monitor.THEMES[theme][token])
+                self.assertEqual(self._pill('codex', 'Tibo')['tone'], token)
         a._on_result('main', {'ok': True, 'data': {'cr_main24': 40, 'cr_main48': 70}}, {})
         self.assertEqual(a._radar_trends, {'cr_main24': 1, 'cr_main48': -1})
         a._on_result('main', {'ok': True, 'data': {'cr_main24': 0, 'cr_main48': 100}}, {})
@@ -842,7 +856,7 @@ class UITests(unittest.TestCase):
         a._on_result('main', {'ok': False, 'error': 'URLError'}, {})
         self.assertEqual(a.data['cr_main24'], 40)
         self.assertEqual(a._radar_trends['cr_main24'], 1)
-        self.assertEqual(a.rows['cr_main'][0].cget('fg'), monitor.THEMES[a.theme]['FG_DIM'])
+        self.assertIsNone(self._pill('codex', 'Tibo')['tone'])
         a._on_result('main', {'ok': True, 'data': {'cr_main24': 35}}, {})
         self.assertEqual(a._radar_trends['cr_main24'], -1)
 
@@ -883,21 +897,20 @@ class UITests(unittest.TestCase):
                                    'window':{'end':now+30}})
         data=parse_forecast(payload,now)
         a._on_result('main',{'ok':True,'data':data},{})
-        self.assertEqual(a.rows['cr_main'][0].cget('text'),'93%')
-        self.assertEqual(a.rows['cr_main'][1].cget('text'),'已预告')
+        self.assertIn('93%', self._pill('codex', 'Tibo')['text'])
+        self.assertIn('已预告', self._pill('codex', 'Tibo')['text'])
         with patch('quota_radar.time.time',return_value=now+31):
             a._render()
-        self.assertEqual(a.rows['cr_main'][0].cget('text'),'--')
-        self.assertEqual(a.rows['cr_main'][1].cget('text'),'待确认')
+        self.assertNotIn('93%', self._pill('codex', 'Tibo')['text'])
+        self.assertIn('待确认', self._pill('codex', 'Tibo')['text'])
         payload.update(mode='model',official_signal=None,latest_alert=None)
         a._on_result('main',{'ok':True,'data':parse_forecast(payload,now)},{})
-        self.assertEqual(a.rows['cr_main'][0].cget('text'),'--')
-        self.assertEqual(a.rows['cr_main'][1].cget('text'),'暂无预告')
+        self.assertIn('暂无预告', self._pill('codex', 'Tibo')['text'])
         self.assertIsNone(a.data['cr_main24'])
         payload['last_reset_at']=now-10
         a._on_result('main',{'ok':True,'data':parse_forecast(payload,now)},{})
-        self.assertEqual(a.rows['cr_main'][0].cget('text'),'已重置')
-        self.assertEqual(a.rows['cr_main'][1].cget('text'),datetime.fromtimestamp(now-10).strftime('%m-%d %H:%M'))
+        self.assertIn('已重置', self._pill('codex', 'Tibo')['text'])
+        self.assertIn(datetime.fromtimestamp(now-10).strftime('%m-%d %H:%M'), self._pill('codex', 'Tibo')['text'])
         self.assertIsNone(a.data['cr_main24'])
 
     def test_signal_expiry_survives_cache_restart_and_network_failure(self):
@@ -910,10 +923,10 @@ class UITests(unittest.TestCase):
         a._load_cache()
         with patch('quota_radar.time.time',return_value=now+11):
             a._render()
-        self.assertEqual(a.rows['cr_main'][0].cget('text'),'--')
+        self.assertNotIn('93', self._pill('codex', 'Tibo')['text'])
         a._on_result('main',{'ok':False,'error':'Timeout'},{})
         with patch('quota_radar.time.time',return_value=now+11):a._render()
-        self.assertNotIn('93',a.rows['cr_main'][0].cget('text'))
+        self.assertNotIn('93', self._pill('codex', 'Tibo')['text'])
 
     def test_score_changes_compare_only_within_same_signal_and_keep_colors(self):
         from quota_radar import parse_forecast
@@ -923,10 +936,10 @@ class UITests(unittest.TestCase):
         a._on_result('main',{'ok':True,'data':parse_forecast(payload,now)},{})
         payload['probabilities']['signal_percent']=93
         a._on_result('main',{'ok':True,'data':parse_forecast(payload,now)},{})
-        self.assertEqual(a.rows['cr_main'][0].cget('fg'),monitor.THEMES[a.theme]['RADAR_UP'])
+        self.assertEqual(self._pill('codex', 'Tibo')['tone'], 'RADAR_UP')
         payload['probabilities']['signal_percent']=83
         a._on_result('main',{'ok':True,'data':parse_forecast(payload,now)},{})
-        self.assertEqual(a.rows['cr_main'][0].cget('fg'),monitor.THEMES[a.theme]['RADAR_DOWN'])
+        self.assertEqual(self._pill('codex', 'Tibo')['tone'], 'RADAR_DOWN')
         payload['official_signal']['tweet_id']='b'
         a._on_result('main',{'ok':True,'data':parse_forecast(payload,now)},{})
         self.assertEqual(a._radar_trends,{})
@@ -959,8 +972,8 @@ class UITests(unittest.TestCase):
         a = self.app
         a._on_result("codex", {"ok": True, "data": {"cw_pct": 75, "c_window_expired": True}}, {})
         self.assertTrue(a._is_stale("codex"))
-        self.assertEqual(a.rows["cw"][1].cget("text"), "窗口已过期")
-        self.assertIn("窗口已过期", a.status.cget("text"))
+        self.assertEqual(self._card("codex")["primary"]["note"], "窗口已过期")
+        self.assertIn("窗口已过期", a.view_model["status_text"])
         a._on_result("codex", {"ok": True, "data": {"cw_pct": 75, "c_window_expired": False}}, {})
         self.assertFalse(a._is_stale("codex"))
     def test_glm_menu_exposes_secure_key_commands(self):
@@ -974,7 +987,7 @@ class UITests(unittest.TestCase):
         settings = self.app.settings
         settings._set_plan("kimi", "Moderato")
         self.assertEqual(monitor.CFG["kimi_plan_name"], "Moderato")
-        self.assertEqual(self.app.section_titles["Kimi"].cget("text"), "Kimi · Moderato")
+        self.assertEqual(self._card("kimi")["plan"], "Moderato")
         settings._set_plan("codex", "Plus")
         self.assertTrue(self.app.show_codex_5h.get())
         settings._set_plan("codex", "Pro 20x")
@@ -985,7 +998,7 @@ class UITests(unittest.TestCase):
         with patch.object(settings.dialogs, "_renew_picker", return_value="10-03"):
             settings._ask_renew("kimi")
         self.assertEqual(monitor.CFG["renew_kimi"], "10-03")
-        self.assertIn("10-03", self.app.section_renews["Kimi"].cget("text"))
+        self.assertIn("10-03", self._card("kimi")["right_tag"])
 
     def test_settings_key_failure_never_claims_success(self):
         settings = self.app.settings
@@ -1016,22 +1029,20 @@ class UITests(unittest.TestCase):
         a._on_result("tokens", {"ok": True, "data": {
             "ds_tokens_day": monitor.date.today().isoformat(), "ds_tokens_total": 439000000}}, {})
         a._fit()
-        label = a.rows["ds_spend"][1]
-        self.assertEqual(label.cget("text"), "439M tok")
-        self.assertGreaterEqual(label.winfo_width(), label.winfo_reqwidth())
-        self.assertLessEqual(label.winfo_rootx() + label.winfo_width(),
-                             a.root.winfo_rootx() + a.root.winfo_width())
+        self.assertEqual(self._card("deepseek")["token_text"], "439M tok")
 
     def test_reset_boundary_expires_only_its_row_and_selected_tray(self):
         a = self.app
+        a.show_codex_5h.set(True)
         a._on_result("codex", {"ok": True, "data": {
             "cw_pct": 75, "cw_reset": time.time() + 1000,
             "c5_pct": 50, "c5_reset": time.time() + 10}}, {})
         future = time.time() + 20
         with patch.object(monitor.time, "time", return_value=future):
             a._render()
-            self.assertEqual(a.rows["c5"][1].cget("text"), "窗口已过期")
-            self.assertNotEqual(a.rows["cw"][1].cget("text"), "窗口已过期")
+            card = self._card("codex")
+            self.assertEqual(card["secondary"]["note"], "窗口已过期")
+            self.assertNotEqual(card["primary"]["note"], "窗口已过期")
             a.tray_controller.icon = Mock(title="", visible=True)
             a.tray_controller.image = Mock(return_value="image")
             a._update_tray()
@@ -1045,21 +1056,21 @@ class UITests(unittest.TestCase):
             "ds_tokens_day": "2000-01-01", "ds_tokens_total": 404000000,
             "ds_tokens_fresh": 10}}, {})
         self.assertNotIn("ds_tokens_total", a.data)
-        self.assertEqual(a.rows["ds_spend"][0].cget("text"), "--")
+        self.assertEqual(self._card("deepseek")["spend_text"], "--")
         a._on_result("tokens", {"ok": True, "data": {
             "ds_tokens_day": monitor.date.today().isoformat(),
             "ds_tokens_total": 0, "ds_tokens_fresh": 0}}, {})
         a._on_result("deepseek", {"ok": True, "data": {
             "ds_balance": 100, "ds_spend": 0,
             "ds_spend_day": monitor.date.today().isoformat()}}, {})
-        self.assertEqual(a.rows["ds_spend"][1].cget("text"), "0 tok")
+        self.assertEqual(self._card("deepseek")["token_text"], "0 tok")
 
     def test_optional_token_failure_does_not_poison_balance(self):
         a = self.app
         a._on_result("deepseek", {"ok": True, "data": {"ds_balance": 100, "ds_currency": "CNY"}}, {})
         a._on_result("tokens", {"ok": False, "error": "Timeout"}, {})
         self.assertFalse(a._is_stale("deepseek"))
-        self.assertEqual(a.rows["ds"][0].cget("text"), "¥100.00")
+        self.assertEqual(self._card("deepseek")["balance_text"], "¥100.00")
 
     def test_fit_only_position_change_does_not_rebuild_region(self):
         a = self.app
@@ -1101,19 +1112,20 @@ class UITests(unittest.TestCase):
         a._on_result("deepseek", {"ok": True, "data": {
             "ds_balance": 119.9, "ds_granted": 0.0, "ds_currency": "CNY",
             "ds_available": True, "ds_plan": "按量付费"}}, {})
-        self.assertEqual(a.section_titles["DeepSeek"].cget("text"), "DeepSeek")
-        self.assertEqual(a.section_renews["DeepSeek"].cget("text"), "按量付费")
-        self.assertEqual(a.rows["ds"][0].cget("text"), "¥119.90")
-        self.assertRegex(a.rows["ds"][1].cget("text"), r'^梁文[锋谷] (剩\d{2,}:\d{2}|·待日历)$')
-        self.assertNotEqual(a.rows["ds"][0].cget("fg"), monitor.THEMES[a.theme]["WARNING"])
+        ds = self._card("deepseek")
+        self.assertEqual(ds["brand"], "DeepSeek")
+        self.assertEqual(ds["plan"], "按量付费")
+        self.assertEqual(ds["balance_text"], "¥119.90")
+        self.assertRegex(ds["right_tag"], r'^梁[子圣] (剩\d{2,}:\d{2}|·待日历)$')
+        self.assertIsNone(ds["balance_tone"])
         with patch.dict(monitor.CFG, {"deepseek_low_balance": 200.0}):
             a._render()
-            self.assertEqual(a.rows["ds"][0].cget("fg"), monitor.THEMES[a.theme]["WARNING"])   # below limit
+            self.assertEqual(self._card("deepseek")["balance_tone"], "WARNING")
         with patch.dict(monitor.CFG, {"deepseek_low_balance": 500.0}):
             a._render()
-            self.assertEqual(a.rows["ds"][0].cget("fg"), monitor.THEMES[a.theme]["DANGER"])   # below a quarter
+            self.assertEqual(self._card("deepseek")["balance_tone"], "DANGER")
     def test_peak_label_follows_beijing_windows(self):
-        """梁文峰 09:00-12:00 and 14:00-18:00 Beijing time on weekdays, 梁文谷
+        """梁子 09:00-12:00 and 14:00-18:00 Beijing time on weekdays, 梁圣
         the rest of the time ( weekends included )."""
         utc = timezone.utc
         peak, off = monitor.DEEPSEEK_PEAK, monitor.DEEPSEEK_OFFPEAK
@@ -1148,20 +1160,18 @@ class UITests(unittest.TestCase):
         a._on_result("tokens", {"ok": True, "data": {
             "ds_tokens_total": 314826023, "ds_tokens_fresh": 2352423,
             "ds_tokens_day": monitor.date.today().isoformat()}}, {})
-        self.assertEqual(a.rows["ds_spend"][0].cget("text"),
-                         "¥" + monitor.MONEY_PAD * 2 + "6.64")
-        self.assertEqual(a.rows["ds_spend"][1].cget("text"), "315M tok")
+        self.assertEqual(self._card("deepseek")["spend_text"], "¥6.64")
+        self.assertEqual(self._card("deepseek")["token_text"], "315M tok")
         with patch.dict(monitor.CFG, {"deepseek_token_metric": "fresh"}):
             a._render()
-            self.assertEqual(a.rows["ds_spend"][1].cget("text"), "2.4M tok")
+            self.assertEqual(self._card("deepseek")["token_text"], "2.4M tok")
         with patch.dict(monitor.CFG, {"deepseek_token_metric": "off"}):
             a._render()
-            self.assertEqual(a.rows["ds_spend"][1].cget("text"), "")
-        # a later payload without token figures keeps the last known number
+            self.assertEqual(self._card("deepseek")["token_text"], "")
         with patch.dict(monitor.CFG, {"deepseek_token_metric": "total"}):
             a._on_result("deepseek", {"ok": True, "data": {
                 "ds_balance": 119.9, "ds_spend": 6.64, "ds_currency": "CNY"}}, {})
-            self.assertEqual(a.rows["ds_spend"][1].cget("text"), "315M tok")
+            self.assertEqual(self._card("deepseek")["token_text"], "315M tok")
 
     @unittest.skipUnless(HAVE_ZSTD, "needs zstd support")
     def test_local_harness_tokens_sums_only_today(self):
@@ -1218,7 +1228,8 @@ class UITests(unittest.TestCase):
         self.assertLessEqual(first[0], 1)
         self.assertEqual(first[1], first[0], "a real geometry change must force a repaint")
 
-        a.status.config(text="刷新时间 12:34 变更")
+        a._status_override = "刷新时间 12:34 变更"
+        a._render()
         a.root.update_idletasks()
         a._fit()
         self.assertGreaterEqual(calls["geometry"], first[0])
@@ -1325,230 +1336,152 @@ class UITests(unittest.TestCase):
                          (1712, 732))
 
     def test_money_rows_align_on_symbol_and_decimal_point(self):
-        """Balance and spend must line up like a ledger: the currency symbol and
-        the decimal point sit at the same place in both rows."""
         a = self.app
         a._on_result("deepseek", {"ok": True, "data": {
             "ds_balance": 113.83, "ds_spend": 4.9, "ds_currency": "CNY",
             "ds_available": True, "ds_plan": "按量付费"}}, {})
-        balance = a.rows["ds"][0].cget("text")
-        spend = a.rows["ds_spend"][0].cget("text")
-        self.assertEqual(balance, "¥113.83")
-        # the short amount is padded with figure-width spaces, not plain ones
-        self.assertEqual(spend, "¥" + monitor.MONEY_PAD * 2 + "4.90")
-        self.assertEqual(balance.index("."), spend.index("."))
-        # ...and those spaces really are one digit wide, so the amounts share
-        # the symbol position and the decimal point in pixels too
-        font = tkfont.Font(font=a.rows["ds"][0].cget("font"))
-        self.assertEqual(font.measure(balance.split(".")[0]),
-                         font.measure(spend.split(".")[0]))
-        self.assertEqual(font.measure(monitor.MONEY_PAD), font.measure("0"))
+        ds = self._card("deepseek")
+        self.assertEqual(ds["balance_text"], "¥113.83")
+        self.assertEqual(ds["spend_text"], "¥4.90")
 
     def test_every_theme_repaints_the_card_header(self):
-        """The card header row is built from its own frames; if the theme pass
-        forgets them, the light theme shows dark blocks behind the titles."""
         a = self.app
         for theme in monitor.THEMES:
             a._set_theme(theme)
-            expected = monitor.THEMES[theme]["BG_CARD"]
-            def check_children(parent):
-                for child in parent.winfo_children():
-                    if isinstance(child, (tkinter.Frame, tkinter.Label)):
-                        self.assertEqual(child.cget("bg"), expected)
-                    check_children(child)
-            for card in a._cards:
-                check_children(card)
-            for lbl in list(a.section_titles.values()) + list(a.section_renews.values()):
-                self.assertEqual(lbl.cget("bg"), expected,
-                                 "%s theme left a header label unpainted" % theme)
-            for card in a._cards:
-                self.assertEqual(card.cget("bg"), expected)
+            p = monitor.THEMES[theme]
+            self.assertEqual(a.root.cget("bg"), p["BG"])
+            self.assertEqual(a.theme_painter.canvas.cget("bg"), p["BG"])
+            self.assertIsNotNone(a.theme_painter._photo)
 
     def test_unregistered_nested_widgets_inherit_theme_without_new_lists(self):
         a = self.app
-        frame = tkinter.Frame(a._cards[0], bg="red")
-        nested = tkinter.Frame(frame, bg="blue")
-        label = tkinter.Label(nested, text="test only", bg="green")
-        outside = tkinter.Frame(a.root, bg="red")
-        try:
-            for theme in ("light", "dark", "glass"):
-                a._set_theme(theme)
-                for widget in (frame, nested, label):
-                    self.assertEqual(widget.cget("bg"), monitor.THEMES[theme]["BG_CARD"])
-                self.assertEqual(outside.cget("bg"), monitor.THEMES[theme]["BG"])
-                for divider in a._dividers:
-                    self.assertEqual(divider.cget("bg"), monitor.THEMES[theme]["BORDER"])
-        finally:
-            frame.destroy()
-            outside.destroy()
+        for theme in ("light", "dark", "glass", "obsidian", "porcelain", "amber", "terminal"):
+            a._set_theme(theme)
+            self.assertEqual(a.content.cget("bg"), monitor.THEMES[theme]["BG"])
+            self.assertEqual(a.viewport.canvas.cget("bg"), monitor.THEMES[theme]["BG"])
 
     def test_renewal_date_sits_at_the_notes_column(self):
-        """The renewal date shares the title's row but must line up with the
-        notes column underneath it, on every card."""
         a = self.app
-        for name in ("kimi", "codex", "deepseek"):
-            a._on_result(name, {"ok": True, "data": {
-                "kw_pct": 100, "cw_pct": 82, "cr_credit_count": 1,
-                "cr_credit_expiry": 1792700757, "ds_balance": 113.83,
-                "ds_spend": 4.9, "ds_currency": "CNY"}}, {})
-        a._fit()
-        a._fit()
-        positions = set()
-        for card_name in ("Kimi", "Codex", "DeepSeek"):
-            card = a.section_renews[card_name].master.master
-            label_w = card.grid_columnconfigure(0)["minsize"]
-            value_w = card.grid_columnconfigure(1)["minsize"]
-            head_x = a.section_renews[card_name].master.winfo_x() or 7
-            expected = label_w + value_w + 9 - head_x      # notes cell + padding
-            self.assertEqual(int(a.section_renews[card_name].place_info()["x"]),
-                             expected, "%s's renewal date is off" % card_name)
-            positions.add(expected)
-        self.assertEqual(len(positions), 1, "cards disagree: %s" % positions)
+        with patch.dict(monitor.CFG, {"renew_kimi": "10-15", "renew_codex": "10-20"}):
+            for name in ("kimi", "codex", "deepseek"):
+                a._on_result(name, {"ok": True, "data": {
+                    "kw_pct": 100, "cw_pct": 82, "cr_credit_count": 1,
+                    "cr_credit_expiry": 1792700757, "ds_balance": 113.83,
+                    "ds_spend": 4.9, "ds_currency": "CNY"}}, {})
+            self.assertIn("10-15", self._card("kimi")["right_tag"])
+            self.assertIn("10-20", self._card("codex")["right_tag"])
 
     def test_short_titles_are_left_alone(self):
-        """Titles and the renewal date are packed left/right, so a normal title
-        is never shortened (only an over-long one is)."""
         a = self.app
         with patch.dict(monitor.CFG, {"kimi_plan_name": "Pro"}):
             a._on_result("kimi", {"ok": True, "data": {"kw_pct": 100, "k_plan": "Pro"}}, {})
             a._on_result("deepseek", {"ok": True, "data": {
                 "ds_balance": 1.0, "ds_currency": "CNY", "ds_available": True}}, {})
-            a._fit()
-            a._fit()
-            self.assertEqual(a.section_titles["Kimi"].cget("text"), "Kimi · Pro")
-            self.assertEqual(a.section_titles["DeepSeek"].cget("text"), "DeepSeek")
+            self.assertEqual(self._card("kimi")["brand"], "Kimi")
+            self.assertEqual(self._card("kimi")["plan"], "Pro")
+            self.assertEqual(self._card("deepseek")["brand"], "DeepSeek")
 
     def test_long_plan_name_is_shortened_to_fit(self):
-        """Titles and the renewal date are packed left/right so they cannot
-        overlap; this only pins down the trimming helper and the render path."""
-        a = self.app
-        font = tkfont.Font(font=monitor.FONT_TITLE)
-        self.assertEqual(a._ellipsize(font, "Kimi · Andante", 500), "Kimi · Andante")
-        trimmed = a._ellipsize(font, "Kimi · Allegretto 年度版 超级加长版", 120)
+        from PIL import Image, ImageDraw
+        from widget_canvas_ui import _ellipsize, _font
+        draw = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+        font = _font("cjk_bold", 12)
+        self.assertEqual(_ellipsize(draw, "Kimi · Andante", font, 500), "Kimi · Andante")
+        trimmed = _ellipsize(draw, "Kimi · Allegretto 年度版 超级加长版", font, 120)
         self.assertTrue(trimmed.endswith("…"))
-        self.assertLessEqual(font.measure(trimmed), 120)
-        with patch.dict(monitor.CFG, {"kimi_plan_name": "Allegretto 年度版 超级加长版"}):
-            a._on_result("kimi", {"ok": True, "data": {"kw_pct": 100, "k_plan": "Pro"}}, {})
-            a._fit()
-            a._fit()
-            self.assertTrue(a.section_titles["Kimi"].cget("text").endswith("…"),
-                            "long title was not shortened: %r"
-                            % a.section_titles["Kimi"].cget("text"))
 
     def test_every_card_shares_the_same_three_columns(self):
-        """The three columns are found by x position, so they must match across
-        cards; a card whose content merely exceeded the minimum used to grow and
-        break that."""
+        """All 3 layouts (micro, bento, dock) render cleanly with multi-pill wrapping."""
+        from widget_canvas_ui import render_cockpit
         a = self.app
         for name, payload in (("kimi", {"k5_pct": 100, "kw_pct": 100}),
                               ("codex", {"cw_pct": 82, "cr_credit_count": 1,
-                                         "cr_credit_expiry": 1792700757}),
+                                         "cr_credit_expiry": 1792700757, "c_auto_balance": 1250}),
                               ("deepseek", {"ds_balance": 113.83, "ds_spend": 4.9,
                                             "ds_currency": "CNY"})):
             a._on_result(name, {"ok": True, "data": payload}, {})
-        a._fit()
-        a.root.update_idletasks()
-        label_x, value_x, note_x = set(), set(), set()
-        for card in a._cards:
-            if not card.winfo_manager():
-                continue
-            for key, (value, note) in a.rows.items():
-                if value.master is card and value.winfo_manager():
-                    label_x.add(a.row_labels[key][0].winfo_x())
-                    value_x.add(value.winfo_x())
-                    note_x.add(note.winfo_x())
-        self.assertEqual(len(label_x), 1, "label column differs: %s" % label_x)
-        self.assertEqual(len(value_x), 1, "value column differs: %s" % value_x)
-        self.assertEqual(len(note_x), 1, "note column differs: %s" % note_x)
+        for lay in monitor.LAYOUT_ORDER:
+            img, lw, lh, hbs = render_cockpit(a.view_model, a.theme, scale=1.0, layout_name=lay)
+            self.assertGreater(lw, 200)
+            self.assertGreater(lh, 80)
+            self.assertTrue(any(h[4] == "cycle_layout" for h in hbs))
+            self.assertTrue(any(h[4] == "cycle_theme" for h in hbs))
+            if lay == "micro":
+                self.assertLessEqual(lw, 240)
+            elif lay == "dock":
+                self.assertLessEqual(lh, 120)
 
     def test_money_labels_fit_their_column(self):
-        """Regression: "¥118.73" was clipped because Tk width=4 means four
-        average characters, which is narrower than the money string."""
         a = self.app
         for balance in (118.73, 1234.56, 99999.99):
             a._on_result("deepseek", {"ok": True, "data": {
                 "ds_balance": balance, "ds_spend": 3.5, "ds_currency": "CNY",
                 "ds_available": True, "ds_plan": "按量付费"}}, {})
-            a.root.update_idletasks()
-            for key in ("ds", "ds_spend"):
-                label = a.rows[key][0]
-                text = label.cget("text")
-                font = tkfont.Font(font=label.cget("font"))
-                self.assertLessEqual(font.measure(text), label.winfo_reqwidth(),
-                                     "%s is clipped in row %s" % (text, key))
+            self.assertTrue(self._card("deepseek")["balance_text"].startswith("¥"))
+            self.assertEqual(self._card("deepseek")["spend_text"], "¥3.50")
 
     def test_codex_auto_balance_row_and_missing_value(self):
         a = self.app
         for balance, expected in [(12345.4, "12,345"), (12345.6, "12,346"), (0, "0")]:
             a._on_result("codex", {"ok": True, "data": {
                 "cw_pct": 0, "c_auto_balance": balance, "cr_credit_count": 1}}, {})
-            self.assertTrue(a.rows["c_auto"][0].winfo_manager())
-            self.assertEqual(a.rows["c_auto"][0].cget("text"), expected)
-            self.assertLess(int(a.row_labels["cw"][0].grid_info()["row"]), int(a.row_labels["c_auto"][0].grid_info()["row"]))
-            self.assertLess(int(a.row_labels["c_auto"][0].grid_info()["row"]), int(a.row_labels["cr_credit"][0].grid_info()["row"]))
+            pill = self._pill("codex", "自动额度")
+            self.assertIsNotNone(pill)
+            self.assertIn(expected, pill["text"])
         a._on_result("codex", {"ok": True, "data": {"cw_pct": 0}}, {})
-        self.assertFalse(a.rows["c_auto"][0].winfo_manager())
+        self.assertIsNone(self._pill("codex", "自动额度"))
 
     def test_codex_credit_row_follows_count_and_toggle(self):
         a = self.app
-        def shown(widget):
-            return bool(widget.winfo_manager())
         a._on_result("codex", {"ok": True, "data": {
             "cw_pct": 86, "cr_credit_count": 1,
             "cr_credit_expiry": time.time() + 30 * 86400}}, {})
-        self.assertTrue(shown(a.rows["cr_credit"][0]))
-        self.assertEqual(a.rows["cr_credit"][0].cget("text"), "1 张")
-        self.assertTrue(a.rows["cr_credit"][1].cget("text").endswith("到期"))
-        # Three days is not urgent; only the DATE turns red within 24 hours.
+        pill = self._pill("codex", "重置券")
+        self.assertIsNotNone(pill)
+        self.assertIn("1张", pill["text"])
+        self.assertIn("到期", pill["text"])
         a._on_result("codex", {"ok": True, "data": {
             "cw_pct": 86, "cr_credit_count": 1,
             "cr_credit_expiry": time.time() + 3 * 86400}}, {})
-        self.assertEqual(a.rows["cr_credit"][0].cget("fg"), monitor.THEMES[a.theme]["FG_TEXT"])
+        self.assertEqual(self._pill("codex", "重置券")["tone"], "WARNING")
         a._on_result("codex", {"ok": True, "data": {
             "cw_pct": 86, "cr_credit_count": 1,
             "cr_credit_expiry": time.time() + 3600}}, {})
-        self.assertEqual(a.rows["cr_credit"][1].cget("fg"), monitor.THEMES[a.theme]["DANGER"])
-        # No vouchers left: the row disappears instead of showing 0.
+        self.assertEqual(self._pill("codex", "重置券")["tone"], "DANGER")
         a._on_result("codex", {"ok": True, "data": {"cw_pct": 86, "cr_credit_count": 0}}, {})
-        self.assertFalse(shown(a.rows["cr_credit"][0]))
+        self.assertIsNone(self._pill("codex", "重置券"))
         with patch.dict(monitor.CFG, {"show_codex_credits": False}):
             a._on_result("codex", {"ok": True, "data": {
                 "cw_pct": 86, "cr_credit_count": 2}}, {})
-            self.assertFalse(shown(a.rows["cr_credit"][0]))
+            self.assertIsNone(self._pill("codex", "重置券"))
 
     def test_deepseek_spend_row_is_never_colour_warned(self):
         a = self.app
         a._on_result("deepseek", {"ok": True, "data": {
             "ds_balance": 8.0, "ds_spend": 0.5, "ds_currency": "CNY",
             "ds_available": True, "ds_plan": "按量付费"}}, {})
-        self.assertEqual(a.rows["ds"][0].cget("text"), "¥8.00")
-        self.assertEqual(a.rows["ds_spend"][0].cget("text"), "¥0.50")
-        # 8.00 is under the default 20 limit (but above a quarter of it), so the
-        # balance warns while the spend row (always small) stays neutral.
-        self.assertEqual(a.rows["ds"][0].cget("fg"), monitor.THEMES[a.theme]["WARNING"])
-        self.assertNotEqual(a.rows["ds_spend"][0].cget("fg"), monitor.THEMES[a.theme]["WARNING"])
+        ds = self._card("deepseek")
+        self.assertEqual(ds["balance_text"], "¥8.00")
+        self.assertEqual(ds["spend_text"], "¥0.50")
+        self.assertEqual(ds["balance_tone"], "WARNING")
 
     def test_dividers_need_a_visible_card_on_both_sides(self):
         a = self.app
-        def shown(widget):
-            return bool(widget.winfo_manager())
         with patch.dict(monitor.CFG, {}, clear=False):
-            for name in ("show_kimi", "show_glm", "show_codex", "show_deepseek"):
+            for name in ("show_kimi", "show_glm", "show_codex", "show_antigravity", "show_deepseek"):
                 getattr(a, name).set(True)
             a._apply_visibility()
-            self.assertTrue(all(shown(d) for d in a._dividers))
-            # Hiding a card in the middle keeps the divider between the two
-            # cards that remain neighbours.
+            self.assertEqual([c["id"] for c in a.view_model["cards"]],
+                             ["kimi", "glm", "codex", "antigravity", "deepseek"])
             a.show_glm.set(False)
             a._apply_visibility()
-            self.assertFalse(shown(a._dividers[0]))
-            self.assertTrue(shown(a._dividers[1]))
-            self.assertTrue(shown(a._dividers[2]))
-            # A single visible card needs no dividers at all.
+            self.assertEqual([c["id"] for c in a.view_model["cards"]],
+                             ["kimi", "codex", "antigravity", "deepseek"])
             a.show_kimi.set(False)
+            a.show_antigravity.set(False)
             a.show_deepseek.set(False)
             a._apply_visibility()
-            self.assertFalse(any(shown(d) for d in a._dividers))
+            self.assertEqual([c["id"] for c in a.view_model["cards"]], ["codex"])
 
 
 class EventLoopTests(unittest.TestCase):

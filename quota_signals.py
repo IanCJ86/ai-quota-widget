@@ -23,7 +23,7 @@ def tariff_status(when, holidays):
     current = peak(local)
     if current is None:
         return '', None
-    name = '梁文锋' if current else '梁文谷'
+    name = '梁子' if current else '梁圣'
     # Never guess next year's unpublished holiday policy. Bound all lookahead.
     for day in range(32):
         base = (local + timedelta(days=day)).replace(hour=0, minute=0, second=0, microsecond=0)

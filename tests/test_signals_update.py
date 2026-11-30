@@ -20,21 +20,21 @@ class TariffTests(unittest.TestCase):
 
     def test_edges_and_seconds_ceil(self):
         for value, expected in (
-                ('2026-10-08T08:59:59', ('梁文谷 剩00:01', False)),
-                ('2026-10-08T09:00:00', ('梁文锋 剩03:00', True)),
-                ('2026-10-08T11:59:59', ('梁文锋 剩00:01', True)),
-                ('2026-10-08T12:00:00', ('梁文谷 剩02:00', False)),
-                ('2026-10-08T14:00:00', ('梁文锋 剩04:00', True)),
-                ('2026-10-08T18:00:00', ('梁文谷 剩15:00', False))):
+                ('2026-10-08T08:59:59', ('梁圣 剩00:01', False)),
+                ('2026-10-08T09:00:00', ('梁子 剩03:00', True)),
+                ('2026-10-08T11:59:59', ('梁子 剩00:01', True)),
+                ('2026-10-08T12:00:00', ('梁圣 剩02:00', False)),
+                ('2026-10-08T14:00:00', ('梁子 剩04:00', True)),
+                ('2026-10-08T18:00:00', ('梁圣 剩15:00', False))):
             self.assertEqual(self.at(value), expected)
 
     def test_weekends_and_holidays_are_continuous(self):
-        self.assertEqual(self.at('2026-09-30T18:00:00'), ('梁文谷 剩183:00', False))
-        self.assertEqual(self.at('2026-10-09T18:00:00'), ('梁文谷 剩63:00', False))
+        self.assertEqual(self.at('2026-09-30T18:00:00'), ('梁圣 剩183:00', False))
+        self.assertEqual(self.at('2026-10-09T18:00:00'), ('梁圣 剩63:00', False))
 
     def test_unknown_year_is_not_invented(self):
         self.assertEqual(self.at('2027-01-04T09:00:00'), ('', None))
-        self.assertEqual(self.at('2027-01-04T18:00:00'), ('梁文谷 ·待日历', False))
+        self.assertEqual(self.at('2027-01-04T18:00:00'), ('梁圣 ·待日历', False))
 
 
 class VoucherTests(unittest.TestCase):

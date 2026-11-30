@@ -77,8 +77,8 @@ def main():
         app.root.after(50, lambda: select(label, submenu, item))
         # A single child-widget event must post exactly once. A duplicate
         # toplevel binding would leave a second popup hanging (timeout).
-        app.section_titles['DeepSeek'].event_generate(
-            '<Button-3>', x=5, y=5, rootx=100, rooty=100)
+        app.theme_painter.canvas.event_generate(
+            '<Button-3>', x=15, y=15, rootx=100, rooty=100)
         app.root.update()
         completed.append(label)
         assert not errors, errors
@@ -88,12 +88,20 @@ def main():
         app.root.update()
         theme_index = next(i for i in range(app.menu.index('end') + 1)
                            if app.menu.type(i) == 'cascade'
-                           and app.menu.entrycget(i, 'label') == '主题')
+                           and app.menu.entrycget(i, 'label') == '界面风格')
         theme_menu = app.menu.nametowidget(app.menu.entrycget(theme_index, 'menu'))
-        for theme, palette in monitor.THEMES.items():
-            popup('主题', theme_menu, palette['LABEL'])
+        layout_index = next(i for i in range(app.menu.index('end') + 1)
+                            if app.menu.type(i) == 'cascade'
+                            and app.menu.entrycget(i, 'label') == '形态布局')
+        layout_menu = app.menu.nametowidget(app.menu.entrycget(layout_index, 'menu'))
+        for label, lay in monitor.LAYOUT_CHOICES:
+            popup('形态布局', layout_menu, label)
+            assert app.layout == lay
+        for theme in ('obsidian', 'porcelain', 'amber', 'terminal', 'dark', 'glass'):
+            palette = monitor.THEMES[theme]
+            popup('界面风格', theme_menu, palette['LABEL'])
             assert app.theme == theme
-            for expected in (True, False, True, False):
+            for expected in (True, False):
                 popup('Kimi Coding Plan')
                 assert app.show_kimi.get() == expected
                 assert monitor.CFG['show_kimi'] == expected
@@ -105,8 +113,8 @@ def main():
             popup('Kimi Coding Plan 设置', app.settings._provider_menus['kimi'], name)
             assert monitor.CFG['kimi_plan_name'] == name
         app.root.after(50, lambda: select('退出'))
-        app.section_titles['DeepSeek'].event_generate(
-            '<Button-3>', x=5, y=5, rootx=100, rooty=100)
+        app.theme_painter.canvas.event_generate(
+            '<Button-3>', x=15, y=15, rootx=100, rooty=100)
         if not app._closed:
             app.root.update()
         assert app._closed and not errors, errors

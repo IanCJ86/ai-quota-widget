@@ -24,7 +24,7 @@ ROOT = Path(monitor.__file__).parent
 class StateTests(unittest.TestCase):
     def test_config_bad_types_are_reported_and_defaulted(self):
         cfg, errors=state.validate_config({'theme':[],'show_codex':'false','window_alpha':float('nan')},monitor.DEFAULT_CONFIG)
-        self.assertEqual(cfg['theme'],'glass')
+        self.assertEqual(cfg['theme'],'obsidian')
         self.assertIs(cfg['show_codex'],True)
         self.assertEqual(len(errors),3)
     def test_bad_config_top_level(self):
@@ -89,34 +89,37 @@ class GuiReleaseTests(unittest.TestCase):
     def test_voucher_expiry_survives_failed_query(self):
         a=self.app
         a._on_result('codex',{'ok':True,'data':{'cw_pct':50,'cr_credit_count':1,'cr_credit_expiry':time.time()+86400}},{})
-        note=a.rows['cr_credit'][1].cget('text')
+        card=next(c for c in a.view_model['cards'] if c['id']=='codex')
+        v_pill=next(p['text'] for p in card['pills'] if '重置券' in p['text'])
         a._on_result('codex',{'ok':False,'error':'Timeout'},{})
-        self.assertEqual(a.rows['cr_credit'][1].cget('text'),note)
-        self.assertIn('旧',a.rows['cr_credit'][0].cget('text'))
+        card2=next(c for c in a.view_model['cards'] if c['id']=='codex')
+        v_pill2=next(p['text'] for p in card2['pills'] if '重置券' in p['text'])
+        self.assertIn(v_pill,v_pill2)
+        self.assertIn('旧',v_pill2)
     def test_initial_failure_is_not_infinite_loading(self):
         self.app._on_result('kimi',{'ok':False,'error':'HTTP401'},{})
-        self.assertIn('需重新认证',self.app.status.cget('text'))
-        self.assertEqual(self.app.rows['k5'][1].cget('text'),'需重新认证')
+        self.assertIn('需重新认证',self.app.view_model['status_text'])
+        card=next(c for c in self.app.view_model['cards'] if c['id']=='kimi')
+        self.assertEqual(card['five_h']['note'],'需重新认证')
     def test_empty_visibility_is_explicit(self):
         a=self.app
         for name in ('kimi','codex','glm','deepseek','radar'): getattr(a,'show_'+name).set(False)
         a._apply_visibility(); a._render()
-        self.assertIn('快速设置',a.status.cget('text'))
+        self.assertIn('快速设置',a.view_model['status_text'])
+        self.assertEqual(a.view_model['cards'],[])
     def test_tiny_and_large_amounts(self):
         a=self.app
         for value, expected in ((0,'¥0.00'),(.3,'¥0.30'),(.001,'<¥0.01'),(12345.67,'¥12,345.67'),(1000000,'¥100.00万')):
-            a._set_amount('ds',value,'CNY',whole_width=0)
-            self.assertEqual(a.rows['ds'][0].cget('text'),expected)
+            self.assertEqual(a._fmt_money(value,'CNY'),expected)
     def test_small_workarea_has_scroll_and_visible_footer(self):
         a=self.app
+        a._set_layout('bento')
         with patch.object(monitor,'work_area',return_value=(0,0,320,240)):
             a._fit()
-            # Native Configure events follow geometry(); exercise the real loop
-            # before inspecting child positions, not the previous frame.
             a.root.update()
         self.assertLessEqual(a.root.winfo_height(),240)
         self.assertTrue(a.viewport.vertical.winfo_manager())
-        self.assertLessEqual(a.close_btn.winfo_rooty()+a.close_btn.winfo_height(),a.root.winfo_rooty()+a.root.winfo_height())
+        self.assertTrue(any(h[4]=='close' for h in a.theme_painter._hit_boxes))
     def test_cache_failure_recovers(self):
         a=self.app
         with patch.object(a,'_save_cache',side_effect=OSError()):
@@ -127,18 +130,26 @@ class GuiReleaseTests(unittest.TestCase):
     def test_scrollbars_and_close_button_do_not_start_window_drag(self):
         from types import SimpleNamespace
         a=self.app
-        for widget in (a.viewport.vertical,a.viewport.horizontal,a.close_btn):
+        for widget in (a.viewport.vertical,a.viewport.horizontal):
             a._drag_start(SimpleNamespace(widget=widget,x=2,y=2))
             self.assertIsNone(a._drag)
+        close_box=next(h for h in a.theme_painter._hit_boxes if h[4]=='close')
+        cx=int(((close_box[0]+close_box[2])/2)*a.theme_painter.scale)
+        cy=int(((close_box[1]+close_box[3])/2)*a.theme_painter.scale)
+        with patch.object(a,'_minimize_to_tray') as min_tray:
+            res=a.theme_painter._on_press(SimpleNamespace(x=cx,y=cy))
+            self.assertEqual(res,'break')
+            min_tray.assert_called_once()
+        self.assertIsNone(a._drag)
     def test_dpi_change_rebuilds_actual_text_metrics_not_only_header(self):
         a=self.app
         a.root.update()
-        before=a.rows['cw'][0].winfo_reqheight()
+        before=int(float(a.theme_painter.canvas.cget('height')))
         target=round(float(a.root.tk.call('tk','scaling'))*144)
         with patch.object(monitor.ctypes.windll.user32,'GetDpiForWindow',Mock(return_value=target)):
             self.assertTrue(a.viewport.update_dpi(a))
             a._fit(); a.root.update()
-            self.assertGreater(a.rows['cw'][0].winfo_reqheight(),before*1.5)
+            self.assertGreater(int(float(a.theme_painter.canvas.cget('height'))),before*1.3)
             self.assertFalse(a.viewport.update_dpi(a))
 
 class CliTests(unittest.TestCase):

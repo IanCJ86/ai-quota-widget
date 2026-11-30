@@ -25,17 +25,17 @@ class FirstRunTests(unittest.TestCase):
             with self.subTest(dpi=dpi), patch.object(monitor.ctypes.windll.user32, 'GetDpiForWindow', return_value=dpi):
                 a.viewport.update_dpi(a)
                 for amount in (None, .08, 105.32, 12345.67):
-                    a._set_amount('ds', amount, 'CNY', '梁文谷 时段')
-                    a._set_amount('ds_spend', amount, 'CNY', '439M tok')
+                    a.data.update(ds_balance=amount, ds_spend=amount, ds_currency='CNY',
+                                  ds_spend_day=monitor.date.today().isoformat(),
+                                  ds_tokens_total=439000000, ds_tokens_day=monitor.date.today().isoformat())
+                    a._verified.add('deepseek')
+                    a._success_at['deepseek'] = monitor.time.time()
+                    a._render()
                     a._fit()
                     a.root.update()
-                    head = a.section_renews['DeepSeek']
-                    self.assertLessEqual(head.winfo_x()+head.winfo_reqwidth(), head.master.winfo_width())
-                    title = a.section_titles['DeepSeek']
-                    self.assertLessEqual(title.winfo_reqheight(), title.master.winfo_height())
-                    for pl, rl in (a.rows['ds'], a.rows['ds_spend']):
-                        for label in (pl, rl):
-                            self.assertLessEqual(label.winfo_x()+label.winfo_reqwidth(), label.master.winfo_width())
+                    lw, lh = a.theme_painter._logical_size
+                    self.assertGreater(lw, 180)
+                    self.assertGreater(lh, 60)
                     self.assertGreaterEqual(a.content.winfo_width(), a.viewport.canvas.winfo_width()-1)
 
     def test_glass_has_no_click_through_colour_key(self):
@@ -49,7 +49,8 @@ class FirstRunTests(unittest.TestCase):
         color, alpha, flags = wintypes.DWORD(), ctypes.c_ubyte(), wintypes.DWORD()
         self.assertTrue(api(int(a.root.wm_frame(),16), ctypes.byref(color), ctypes.byref(alpha), ctypes.byref(flags)))
         self.assertFalse(flags.value & 1, 'LWA_COLORKEY makes background mouse-transparent')
-        self.assertEqual(a.root.cget('bg'), a._cards[-1].cget('bg'))
+        self.assertEqual(a.root.cget('bg'), monitor.THEMES['glass']['BG'])
+        self.assertEqual(a.theme_painter.canvas.cget('bg'), monitor.THEMES['glass']['BG'])
 
     def test_startup_writes_diagnostics_without_worker_completion(self):
         path = Path(monitor.DEBUG_FILE)

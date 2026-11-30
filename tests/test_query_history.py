@@ -131,11 +131,11 @@ class HistoryGuiTests(unittest.TestCase):
     def test_error_clears_after_success_and_recording_failure_is_separate(self):
         a = self.app
         a._on_result('codex',dict(ok=False,error='URLError'),{})
-        self.assertIn('连接失败', a.status.cget('text'))
+        self.assertIn('连接失败', a.view_model['status_text'])
         a._on_result('codex',dict(ok=True,data={'cw_pct':75}),{})
-        self.assertNotIn('连接失败', a.status.cget('text'))
+        self.assertNotIn('连接失败', a.view_model['status_text'])
         a.history.failed = True; a._render()
-        self.assertIn('记录失败', a.status.cget('text'))
+        self.assertIn('记录失败', a.view_model['status_text'])
         self.assertFalse(a._is_stale('codex'))
 
     def test_active_poll_updates_footer_without_waiting_a_minute(self):
@@ -144,15 +144,15 @@ class HistoryGuiTests(unittest.TestCase):
         def start(): a.scheduler.states['codex']['worker'] = fixtures.Worker('', 'codex')
         with patch.object(a.scheduler,'tick',side_effect=start), patch.object(a.root,'after'):
             a._poll()
-        self.assertIn('刷新中:1', a.status.cget('text'))
+        self.assertIn('刷新中:1', a.view_model['status_text'])
 
     def test_tokens_only_still_has_refresh_status(self):
         a = self.app
         with patch.object(a,'_enabled_sources',return_value=['tokens']):
             a._on_result('tokens',dict(ok=True,data={'ds_tokens_total':1234,
                          'ds_tokens_day':fixtures.monitor.date.today().isoformat()}),{})
-            self.assertIn('刷新时间', a.status.cget('text'))
-            self.assertNotIn('快速设置', a.status.cget('text'))
+            self.assertRegex(a.view_model['status_text'], r'\d{2}:\d{2}')
+            self.assertNotIn('快速设置', a.view_model['status_text'])
 
 
 class HistoryDoctorTests(unittest.TestCase):

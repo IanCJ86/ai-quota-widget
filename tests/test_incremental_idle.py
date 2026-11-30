@@ -120,9 +120,8 @@ class IdleTests(unittest.TestCase):
         for name,palette in fixtures.monitor.THEMES.items():
             a._set_theme(name)
             self.assertNotEqual(palette['CODEX_SOFT'],palette['RADAR_DOWN'])
-            for title in a.section_titles.values():
-                self.assertEqual(title.cget('fg'),palette['DEEPSEEK_SOFT'])
-                self.assertNotIn(title.cget('fg'),(palette['RADAR_UP'],palette['RADAR_DOWN']))
+            self.assertNotIn(palette['DEEPSEEK_SOFT'],(palette['RADAR_UP'],palette['RADAR_DOWN']))
+            self.assertEqual(a.theme_painter.canvas.cget('bg'),palette['BG'])
 
 
 class EventTests(unittest.TestCase):

@@ -122,8 +122,9 @@ class UIAdversarial(unittest.TestCase):
             self.assertIn('tokens',self.app._enabled_sources())
             self.assertNotIn('deepseek',self.app._enabled_sources())
             self.app._on_result('tokens',{'ok':True,'data':{'ds_tokens_total':1234,'ds_tokens_fresh':1234,'ds_tokens_day':date.today().isoformat()}},{})
-            self.assertIn('tok',self.app.rows['ds_spend'][1].cget('text'))
-            self.assertEqual(self.app.rows['ds_spend'][0].cget('text'),'--')
+            ds_card=next(c for c in self.app.view_model['cards'] if c['id']=='deepseek')
+            self.assertIn('tok',ds_card['token_text'])
+            self.assertEqual(ds_card['spend_text'],'--')
 
     def test_late_result_after_external_key_change_is_discarded(self):
         with patch.object(monitor,'deepseek_api_key',return_value='different-fake'):
@@ -146,8 +147,11 @@ class UIAdversarial(unittest.TestCase):
             for source,prefix in (('kimi','k'),('glm','g')):
                 self.app._on_result(source,{'ok':True,'data':{prefix+'5_pct':10,prefix+'5_reset':time.time()-10,
                     prefix+'w_pct':80,prefix+'w_reset':time.time()+1000}},{})
-                self.assertEqual(self.app.rows[prefix+'5'][1].cget('text'),'窗口已过期')
-                self.assertNotEqual(self.app.rows[prefix+'w'][1].cget('text'),'窗口已过期')
+                card=next(c for c in self.app.view_model['cards'] if c['id']==source)
+                self.assertEqual(card['five_h']['note'],'窗口已过期')
+                self.assertTrue(card['five_h']['stale'])
+                self.assertNotEqual(card['weekly']['note'],'窗口已过期')
+                self.assertFalse(card['weekly']['stale'])
 
     def test_secret_empty_keeps_dialog_then_cancel(self):
         dialog=self.app.settings.dialogs

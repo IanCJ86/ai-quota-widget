@@ -108,15 +108,9 @@ class Viewport:
                     visit(child)
             visit(self.root)
             self._fonts=list(fonts.values())
-            for name, card in zip(app.section_titles, app._cards):
-                header = app.section_titles[name].master
-                height = font.Font(font=app.section_titles[name].cget('font')).metrics('linespace')+4
-                card.winfo_children()[0].configure(height=height)
-                header.place_configure(height=height)
-            painter=app.theme_painter
-            painter.scale=dpi/96
-            painter.canvas.configure(width=236*painter.scale,height=50*painter.scale)
-            painter._draw_key=None
+            painter = app.theme_painter
+            painter.scale = max(1.0, dpi / 96.0)
+            painter._draw_key = None
             painter.draw()
             return True
         except Exception:

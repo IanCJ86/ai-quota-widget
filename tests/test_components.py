@@ -39,19 +39,29 @@ class IdentityTests(unittest.TestCase):
                 small.close()
                 tall.close()
 
-    def test_new_install_defaults_to_glass_and_keeps_existing_choice(self):
+    def test_new_install_defaults_to_obsidian_micro_and_keeps_existing_choice(self):
         from quota_state import validate_config
-        self.assertEqual(monitor.DEFAULT_CONFIG['theme'], 'glass')
+        self.assertEqual(monitor.DEFAULT_CONFIG['theme'], 'obsidian')
+        self.assertEqual(monitor.DEFAULT_CONFIG['layout'], 'micro')
         template = json.loads((ROOT / 'config.json').read_text(encoding='utf-8'))
-        self.assertEqual(template['theme'], 'glass')
+        self.assertEqual(template['theme'], 'obsidian')
+        self.assertEqual(template['layout'], 'micro')
         for theme in monitor.THEMES:
             config, errors = validate_config({'theme': theme}, monitor.DEFAULT_CONFIG)
             self.assertEqual(config['theme'], theme)
             self.assertFalse(errors)
+        for layout in monitor.LAYOUT_ORDER:
+            config, errors = validate_config({'layout': layout}, monitor.DEFAULT_CONFIG)
+            self.assertEqual(config['layout'], layout)
+            self.assertFalse(errors)
 
     def test_theme_contract_and_opaque_text_contrast(self):
-        self.assertEqual([p['LABEL'] for k, p in monitor.THEMES.items() if k != 'glass'],
-                         ['月之暗面', '月之亮面', '蒸汽算力机', 'Token 加油站', '电子墨水账本'])
+        # 4 flagship themes + all 6 classic Codex themes are preserved.
+        self.assertEqual(
+            [monitor.THEMES[k]['LABEL'] for k in monitor.CLASSIC_THEMES],
+            ['月之暗面', '月之亮面', '蒸汽算力机', 'Token 加油站', '电子墨水账本', '毛玻璃'],
+        )
+        self.assertEqual(len(monitor.FLAGSHIP_THEMES), 4)
         def luminance(color):
             values = [int(color[i:i+2], 16) / 255 for i in (1, 3, 5)]
             values = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in values]
