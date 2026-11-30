@@ -11,8 +11,9 @@
 | widget_dialogs.py | 只负责输入与提示；不持有网络、调度、凭据读写权限 |
 | widget_tray.py | 托盘线程、图标与生命周期；原生回调只入队，不跨线程调用 Tk |
 | widget_windows.py | 圆角、重绘、毛玻璃原生调用；不可用时按已有逻辑降级 |
-| widget_style.py | 各皮肤颜色、字体和菜单名称；不创建界面 |
-| widget_themes.py | ThemePainter 组合对象：静态矢量、主题配色和按数据变化绘制；不查询、不新增定时器 |
+| widget_style.py | 4 套新设计语言 + 6 套保留经典主题配色、形态常量、字体和菜单名称；不创建界面 |
+| widget_canvas_ui.py | 纯 Pillow 2× 超采样高 DPI 多形态渲染器（极简微窗 / 卡片驾驶舱 / 横向贴边条）与命中热区计算；零网络、零后台定时器 |
+| widget_themes.py | ThemePainter 组合对象：封装高 DPI 渲染缓存、命中交互与右键菜单配色；不查询、不新增定时器 |
 | app_version.py | 应用版本与 UA 的唯一来源，不混用数据格式版本 |
 | quota_state.py | GUI/CLI共用的配置校验、新旧状态、窗口过期与券期限计算，不创建界面 |
 | quota_radar.py | 公开预告的评分、期限与完成状态；纯函数，不查询账户，不使用历史频率补分 |
@@ -65,3 +66,10 @@ AI-Agent: Codex
 - 雷达保留信源更新时间和每个窗口的查询时间/缺失标记；GUI与CLI共享合并及新旧判断。v1.7.1改读codex-reset.com公开JSON接口；缓存按信源隔离，不用旧站数值比较新站涨跌。
 - v1.7.2雷达改为信号生命周期：有效预告/线索、失效、待核验、完成、无预告。过期由本机时钟复核，明确空状态清除旧分数；升级废弃旧频率缓存，跨信号不比较涨跌，不新增轮询或依赖。
 - 更新网络任务使用受Job Object管理的独立CLI进程，连DNS阻塞也能由父进程超时/取消终止。安装/回滚协议不变；进度仅在下载中产生，失败原因按检查/下载/校验分类。
+
+## v1.8 增量
+
+- `quota_antigravity.py`：标准库无界面模块，仅读取官方 `agy` CLI `statusLine` 桥接写入的本机脱敏快照，并独立接入 `gemini-resets.com/api/v1/status` 公开只读全员重置监测（不抓取未公开本地进程/浏览器 Cookie，不将历史平均间隔包装成预告）。
+- `widget_canvas_ui.py` 与 `widget_themes.py`：以纯 Pillow 2× 超采样渲染取代旧三列 Tk Label 网格，原生支持 3 种物理形态（默认 `micro` 极简微窗、`bento` 卡片驾驶舱、`dock` 横向贴边条）× 10 套主题（默认 `obsidian` 暗夜流体 + `porcelain` / `amber` / `terminal` + 全部 6 套保留经典 Codex 主题），所有信号胶囊自动换行不截断，继续禁用原生 Acrylic 与鼠标穿透色键；headless CLI 与 `--query` 子进程保持零 Tk/PIL 依赖。
+
+AI-Agent: Antigravity (Gemini)

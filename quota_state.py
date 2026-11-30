@@ -138,7 +138,9 @@ def validate_config(raw, defaults):
     result, issues = dict(defaults), []
     if not isinstance(raw, dict):
         return result, ['config: expected object']
-    enums = {'theme': ('dark','light','steam','fuel','ink','glass'), 'glm_region': ('cn','intl'),
+    enums = {'theme': ('obsidian','porcelain','amber','terminal','dark','light','steam','fuel','ink','glass'),
+             'layout': ('micro','bento','dock'),
+             'glm_region': ('cn','intl'),
              'deepseek_token_metric': ('total','fresh','off'), 'radar_window': (24,48),
              'tray_metric': ('cw_pct','c5_pct','kw_pct','k5_pct','gw_pct','g5_pct','aw_pct','a5_pct','ds_spend')}
     for key, value in raw.items():

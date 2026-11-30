@@ -19,7 +19,7 @@
 
 同一账户在多个客户端使用时，这里看的是**账户级额度或余额**，不是每个客户端分别用了多少。Claude 原生订阅、Kimi Work 积分、OpenAI API 余额及第三方中转账户目前没有专用适配。
 
-![额度悬浮窗，毛玻璃主题，演示数据](docs/images/hero.png)
+![额度悬浮窗，暗夜流体 · 极简微窗默认形态，演示数据](docs/images/hero.png)
 
 ## 安装与开始使用
 
@@ -50,29 +50,31 @@ $installer = Join-Path $env:TEMP 'ai-quota-quick-install.ps1'; Invoke-WebRequest
 
 ## 日常怎么用
 
-- 悬浮显示，托盘也能看剩余额度；双击刷新，右键调整账户、主题、套餐显示名和续订日期。
+- 悬浮显示，托盘也能看剩余额度；双击刷新，顶部一键切换 **形态布局 (`⊞`)** 与 **界面风格 (`◐`)**，右键调整账户、套餐显示名和续订日期。
 - 自动定时查询；网络失败保留并标记旧数据，不把历史数字当作新结果。
 - 默认跟随电脑网络，不修改系统代理。遇到“请设置代理地址”或连接失败，按[联网设置步骤](docs/cli-and-install.md#连接失败时怎么填)处理；账户、雷达和更新可分别设置。
 - 右键浮窗或托盘，选择「检测出口 IP（ipwho.is）」查看这次请求的公网 IP、国家和估算州／地区。查询遵循「网络设置」中的账户线路。默认手动查询，可在浮窗右键菜单开启每 15 分钟自动检测。ipwho.is 会看到该次查询的出口 IP，应用不保存查询结果或写入诊断。
 - 点击 **✕** 隐藏到托盘，点击托盘图标恢复；真正退出请用右键菜单。
-- DeepSeek 时段：绿色“梁文谷”、红色“梁文锋”，显示距下次峰谷切换的时间。Codex 新发现的重置券张数红色保持 24 小时，24 小时内到期的日期也变红；不弹通知。
+- DeepSeek 时段：绿色“梁圣”（普通时段）、红色“梁子”（翻倍高峰），显示距下次峰谷切换的时间。Codex 新发现的重置券张数红色保持 24 小时，24 小时内到期的日期也变红；不弹通知。
 - 可选 Tibo雷达来自 [codex-reset.com](https://codex-reset.com)：显示有效预告/线索评分、失效及重置完成状态，不显示纯历史频率。评分是第三方判断，不是官方概率或你的个人到账通知。
 - 可选 Antigravity 重置监测来自 [gemini-resets.com](https://gemini-resets.com)：仅展示已公告的官方全员/部分重置或发券记录及距今天数，不把历史平均间隔包装成预告；个人额度仅通过官方 `agy` CLI `statusLine` 文档化接口读取，不探测内部进程或浏览器 Cookie，也不支持消费级 `gemini.google.com` 网页额度。
 - 卸载：先右键“退出”，再到 Windows“已安装的应用”卸载。默认保留配置和 Key；只有明确选择清除时才删除本工具的数据，不动其他 AI 软件。
 
 **读数说明：** DeepSeek“今日估算”来自余额变化，不是官方账单，也不需要额外网页登录授权。当天已有采样时，关闭后再打开可补算余额下降；首次采样前、跨天及充值抵消的消费不能完整还原。`tok` 只统计本机 Harness。Codex 数据可能是本机快照，存在滞后。自动额度是账户额度余额，与重置券分开；仅在接口提供余额时显示。
 
-## 六套主题
+## 三种形态 × 十套主题
 
-右键 → **主题** 切换。新安装默认毛玻璃，升级保留原选择。点击图片可保存原图。
+点击顶部按钮 **`⊞`** 或右键 → **形态布局** 可在 **极简微窗（默认，`234px` 超小巧）**、**卡片驾驶舱（Bento）** 与 **横向贴边条（HUD）** 之间即时切换；点击 **`◐`** 或右键 → **界面风格** 可在 **4 套全新重构风格** 与 **6 套经典主题** 间切换，新安装默认 **暗夜流体 + 极简微窗**，升级保留原选择。
 
-| 毛玻璃 | 月之暗面 | 月之亮面 |
-| --- | --- | --- |
-| [<img src="docs/images/hero.png" width="240" alt="毛玻璃">](docs/images/hero.png) | [<img src="docs/images/dark.png" width="240" alt="月之暗面">](docs/images/dark.png) | [<img src="docs/images/light.png" width="240" alt="月之亮面">](docs/images/light.png) |
-| **蒸汽算力机** | **Token 加油站** | **电子墨水账本** |
-| [<img src="docs/images/steam.png" width="240" alt="蒸汽算力机">](docs/images/steam.png) | [<img src="docs/images/fuel.png" width="240" alt="Token 加油站">](docs/images/fuel.png) | [<img src="docs/images/ink.png" width="240" alt="电子墨水账本">](docs/images/ink.png) |
+| 暗夜流体（默认） | 瑞士白瓷 | 黑金仪盘 | 极客终端 |
+| --- | --- | --- | --- |
+| [<img src="docs/images/obsidian.png" width="210" alt="暗夜流体">](docs/images/obsidian.png) | [<img src="docs/images/porcelain.png" width="210" alt="瑞士白瓷">](docs/images/porcelain.png) | [<img src="docs/images/amber.png" width="210" alt="黑金仪盘">](docs/images/amber.png) | [<img src="docs/images/terminal.png" width="210" alt="极客终端">](docs/images/terminal.png) |
 
-截图为真实界面配合演示数据，并非个人账单；毛玻璃保留半透明底色，不启用系统原生背景模糊，实际透色随桌面背景变化。
+保留全部 6 套经典主题（**月之暗面** / **月之亮面** / **蒸汽算力机** / **Token 加油站** / **电子墨水账本** / **毛玻璃**），同样原生适配三种形态布局。
+
+![横向贴边条 HUD 形态，演示数据](docs/images/dock.png)
+
+截图为真实界面配合演示数据，并非个人账单；所有主题均满足 WCAG AA ≥ 4.5:1 对比度要求，且不启用系统原生 Acrylic 或透色鼠标穿透。
 
 ## 数据与反馈
 

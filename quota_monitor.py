@@ -35,7 +35,10 @@ if __name__ == '__main__' and sys.argv[1:] and sys.argv[1] != '--query':
     from quota_cli import main
     raise SystemExit(main())
 from widget_style import (
-    TRANSP_KEY, THEMES, THEME_CHOICES, BG, BG_CARD, FG_DIM, FG_TEXT,
+    TRANSP_KEY, THEMES, THEME_CHOICES, THEME_ORDER, FLAGSHIP_THEMES, CLASSIC_THEMES,
+    DEFAULT_THEME, resolve_theme,
+    LAYOUT_CHOICES, LAYOUT_ORDER, DEFAULT_LAYOUT, resolve_layout,
+    BG, BG_CARD, FG_DIM, FG_TEXT,
     KIMI_BLUE, CODEX_NEUTRAL, KIMI_BLUE_SOFT, CODEX_NEUTRAL_SOFT,
     GLM_PURPLE, GLM_PURPLE_SOFT, ANTIGRAVITY_CYAN, ANTIGRAVITY_SOFT,
     DEEPSEEK_BLUE, DEEPSEEK_SOFT,
@@ -124,7 +127,8 @@ DEFAULT_CONFIG = {
     "custom_plan_codex": "",
     "custom_plan_glm": "",
     "custom_plan_antigravity": "",
-    "theme": "glass",             # glass / dark / light / steam / fuel / ink
+    "theme": DEFAULT_THEME,       # obsidian / porcelain / amber / terminal (legacy aliases auto-mapped)
+    "layout": DEFAULT_LAYOUT,     # micro / bento / dock
     # ---- visibility toggles (also in the right-click menu) ----
     "show_kimi": True,
     "show_codex": True,
@@ -228,8 +232,8 @@ _CODEX_ACTIVE_PROCESS = None
 # colors
 # DeepSeek doubles its prices during weekday peak windows (Beijing time); the
 # balance row says which regime the last refresh fell in.
-DEEPSEEK_PEAK = "梁文锋 时段"
-DEEPSEEK_OFFPEAK = "梁文谷 时段"
+DEEPSEEK_PEAK = "梁子 时段"
+DEEPSEEK_OFFPEAK = "梁圣 时段"
 BEIJING = timezone(timedelta(hours=8))
 # Local DeepSeek Harness transcripts, used for an optional "tokens today" figure.
 DSH_SESSIONS = os.path.expanduser(r"~\.dsh\sessions")
@@ -1058,86 +1062,17 @@ class App:
                                    on_event=self.history.record)
         self._load_cache()
         self._drag = None
-        self.theme = "dark"
-        self._cards = []
-        self._name_labels = []
-        self._card_accents = {}
-        self._head_rules = {}
-        self._bars = {}
-        self._bar_state = {}
-        self._bar_card = {}
-        self._bar_values = {}
+        self.theme = DEFAULT_THEME
+        self.layout = resolve_layout(CFG.get("layout", DEFAULT_LAYOUT))
+        self._acrylic_on = False
+        self._egress_text = ""
+        self._status_text = "初始化…"
+        self._status_override = ""
+        self.view_model = {"status_text": "初始化…", "status_tone": "busy", "cards": [], "egress": ""}
         self.viewport = Viewport(self.root)
         self.content = self.viewport.body
-
         self.theme_painter = ThemePainter(self)
-        self.rows = {}  # key -> (pct_label, reset_label)
-        self.row_labels = {}
-        self.section_titles = {}
-        self.section_renews = {}
-        self._title_text = {}       # full title text, before any ellipsis
-        # Height of a card's header row, measured from the title font. The row
-        # is given this height explicitly (see _section) so the header labels
-        # cannot influence the card's column widths.
-        self._head_height = tkfont.Font(font=FONT_TITLE).metrics("linespace") + 4
-        self._section(1, "Kimi", KIMI_BLUE, [("k5", "每5小时"), ("kw", "每周")])
-        self._divider = tk.Frame(self.content, bg="#2b354d", height=1)
-        self._divider.grid(row=2, column=0, sticky="ew", padx=36, pady=3)
-        self._section(3, "GLM", GLM_PURPLE, [("g5", "每5小时"), ("gw", "每周")])
-        self._divider2 = tk.Frame(self.content, bg="#2b354d", height=1)
-        self._divider2.grid(row=4, column=0, sticky="ew", padx=36, pady=3)
-        self._section(5, "Codex", CODEX_NEUTRAL,
-                      [("c5", "每5小时"), ("cw", "每周"),
-                       ("c_auto", "自动额度"), ("cr_credit", "重置券"), ("cr_main", "Tibo雷达")])
-        self._divider3 = tk.Frame(self.content, bg="#2b354d", height=1)
-        self._divider3.grid(row=6, column=0, sticky="ew", padx=36, pady=3)
-        self._section(7, "Antigravity", ANTIGRAVITY_CYAN,
-                      [("a5", "每5小时"), ("aw", "每周"),
-                       ("a3p", "第三方池"), ("a_credits", "AI积分"), ("ag_reset", "重置监测")])
-        self._divider4 = tk.Frame(self.content, bg="#2b354d", height=1)
-        self._divider4.grid(row=8, column=0, sticky="ew", padx=36, pady=3)
-        # DeepSeek is pay-as-you-go, so this card shows a money balance.
-        self._section(9, "DeepSeek", DEEPSEEK_BLUE,
-                      [("ds", "账号余额"), ("ds_spend", "今日估算")])
-        self._dividers = [self._divider, self._divider2, self._divider3, self._divider4]
-        self.egress_label = tk.Label(self.content, fg=FG_DIM, bg=BG, font=FONT_STATUS,
-                                     justify="left", anchor="w", wraplength=200)
-        self.egress_label.grid(row=10, column=0, sticky="ew", padx=12, pady=(2, 0))
-        self.egress_label.grid_remove()
-        self._bind(self.egress_label)
-
-        bar = tk.Frame(self.root, bg=BG)
-        bar.grid(row=2, column=0, sticky="ew", padx=(14, 11), pady=(4, 2))
-        self.status = tk.Label(bar, text="初始化…", fg=FG_DIM, bg=BG,
-                               font=FONT_STATUS, anchor="w")
-        self.status.pack(side="left")
-        self.close_btn = tk.Label(bar, text="✕", fg=FG_DIM, bg=BG, cursor="hand2",
-                                  font=FONT_STATUS, padx=3)
-        self.close_btn.pack(side="right")
-        self.close_btn._no_drag = True
-        self.close_btn.bind("<Button-1>", lambda e: self._minimize_to_tray())
-        self.close_btn.bind("<Enter>", lambda e: self.close_btn.configure(fg=THEMES[self.theme]["DANGER"]))
-        self.close_btn.bind("<Leave>", lambda e: self.close_btn.configure(fg=THEMES[self.theme]["FG_DIM"]))
-        self._alpha_btns = []
-        for sym, d in (("－", -3), ("＋", 3)):
-            b = tk.Label(bar, text=sym, fg=FG_DIM, bg=BG, cursor="hand2",
-                         font=FONT_STATUS, padx=2)
-            b.pack(side="right", padx=1)
-            b._no_drag = True
-            b.bind("<Button-1>", lambda e, dd=d: self._alpha_step(dd))
-            b.bind("<Enter>", lambda e, w=b: w.configure(fg=THEMES[self.theme]["FG_TEXT"]))
-            b.bind("<Leave>", lambda e, w=b: w.configure(fg=THEMES[self.theme]["FG_DIM"]))
-            self._alpha_btns.append(b)
-        # A little breathing room under the refresh line; the bar's own pady
-        # plus this should end up close to the top margin so the frame looks
-        # evenly padded.
-        sp2 = tk.Frame(self.root, bg=BG, height=3)
-        sp2.grid(row=3, column=0)
         self.root.grid_columnconfigure(0, weight=1)
-
-        for wgt in self.root.winfo_children():
-            self._bind(wgt)
-        self._bind(self.root)
 
         self.menu = tk.Menu(self.root, tearoff=0)
         self.settings = SettingsController(self, CFG, _save_config, {
@@ -1208,12 +1143,22 @@ class App:
         self.menu.add_cascade(label="DeepSeek 设置",
                               menu=self.settings._build_deepseek_menu())
         self.menu.add_separator()
+        self._layout_var = tk.StringVar(value=self.layout)
+        lm = tk.Menu(self.menu, tearoff=0)
+        for label, name in LAYOUT_CHOICES:
+            lm.add_radiobutton(label=label, variable=self._layout_var, value=name,
+                               command=lambda n=name: self._set_layout(n))
+        self.menu.add_cascade(label="形态布局", menu=lm)
         self._theme_var = tk.StringVar(value=self.theme)
         tm = tk.Menu(self.menu, tearoff=0)
-        for label, name in THEME_CHOICES:
-            tm.add_radiobutton(label=label, variable=self._theme_var, value=name,
+        for name in FLAGSHIP_THEMES:
+            tm.add_radiobutton(label=THEMES[name]["LABEL"], variable=self._theme_var, value=name,
                                command=lambda n=name: self._set_theme(n))
-        self.menu.add_cascade(label="主题", menu=tm)
+        tm.add_separator()
+        for name in CLASSIC_THEMES:
+            tm.add_radiobutton(label=THEMES[name]["LABEL"], variable=self._theme_var, value=name,
+                               command=lambda n=name: self._set_theme(n))
+        self.menu.add_cascade(label="界面风格", menu=tm)
         self.menu.add_separator()
         self.menu.add_command(label=f"版本 {APP_VERSION}", state="disabled")
         from quota_update import UpdateController
@@ -1243,102 +1188,37 @@ class App:
         from quota_cli import configured
         show_setup(self, CFG, _save_config, lambda: configured(sys.modules[__name__]))
 
-    def _sync_columns(self):
-        """Give every card the same three columns, each only as wide as needed.
-
-        Labels and values are laid out at their natural width and the column
-        widths are the largest of those plus the cell padding, so the cards line
-        up with each other without the slack the old fixed widths used to
-        leave."""
-        # Padding must be part of the minimum, or a card whose content is wider
-        # than the minimum grows a few pixels and stops matching its neighbours.
-        label_w = max([lbl.winfo_reqwidth() for lbl in self._name_labels] or [0]) + 10
-        value_w = max([pl.winfo_reqwidth() for pl, _ in self.rows.values()] or [0]) + 4
-        # A title shares its row with the renewal date, which has to sit exactly
-        # at the notes column's x so it lines up with the notes underneath. A
-        # title may use everything left of it, i.e. label_w + value_w + 1 pixels
-        # (the card border and cell paddings account for the rest), so reserve
-        # whatever the widest title is missing - capped, so an absurd plan name
-        # is shortened instead of widening every card.
-        title_font = tkfont.Font(font=self.section_titles['DeepSeek'].cget('font'))
-        widest = max([title_font.measure(self._title_text.get(name, lbl.cget("text")))
-                      for name, lbl in self.section_titles.items()] or [0])
-        room = label_w + value_w + 1
-        value_w += min(max(widest + TITLE_GAP + TITLE_SLACK - room, 0),
-                       TITLE_RESERVE_MAX)
-        room = label_w + value_w + 1
-        notes_x = room + 8                           # notes label's own x
-        for card in self._cards:
-            card.grid_columnconfigure(0, minsize=label_w)
-            card.grid_columnconfigure(1, minsize=value_w)
-        # Placed header labels do not participate in Tk's requested size.
-        # Reserve the notes column even before the first query has returned.
-        for name, card in zip(self.section_titles, self._cards):
-            card.grid_columnconfigure(2, minsize=self.section_renews[name].winfo_reqwidth() + 14)
-            height = max(self.section_titles[name].winfo_reqheight(), self.section_renews[name].winfo_reqheight() + 1)
-            card.winfo_children()[0].configure(height=height)
-            self.section_titles[name].master.place_configure(height=height)
-        for name, lbl in self.section_titles.items():
-            renew = self.section_renews.get(name)
-            if renew is None:
-                continue
-            head_x = renew.master.winfo_x() or 10    # header's own x inside card
-            renew.place_configure(x=max(notes_x - head_x, 0), y=1)
-            full = self._title_text.get(name, lbl.cget("text"))
-            lbl.configure(text=self._ellipsize(title_font, full,
-                                               max(room - TITLE_GAP, 60)))
-
-    @staticmethod
-    def _ellipsize(font, text, limit):
-        """Shorten text with an ellipsis so it draws within limit pixels."""
-        if font.measure(text) <= limit:
-            return text
-        trimmed = text
-        while trimmed and font.measure(trimmed + "…") > limit:
-            trimmed = trimmed[:-1]
-        return (trimmed + "…") if trimmed else "…"
-
-    def _set_title(self, name, text):
-        """Card titles remember their full text so _sync_columns can trim them."""
-        self._title_text[name] = text
-        self.section_titles[name].configure(text=text)
-
     def _fit(self):
-        """Resize window to fit content, clamped fully on-screen."""
+        """Resize window to fit the composited Bento Cockpit surface, clamped on-screen."""
         if self._drag:
             return          # never fight a drag in progress with a resize
-        self.root.update_idletasks()
-        self._sync_columns()
         self.root.update_idletasks()
         area = work_area(self.root)
         self.viewport.fit(area)
         self.root.update_idletasks()
-        w = self.root.winfo_reqwidth() + 6
-        h = self.root.winfo_reqheight() + 6
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
+        w = self.root.winfo_reqwidth()
+        h = self.root.winfo_reqheight()
         # While hidden in the tray the window manager reports a placeholder
         # position, so keep the spot we last knew about instead of moving it.
         if self.root.winfo_viewable():
             self._pos = (self.root.winfo_x(), self.root.winfo_y())
         x, y = self._pos
         w, h, x, y = clamp_rect(x, y, w, h, area)
-        # Avoid needless geometry/region churn. This is redraw hardening, not
-        # proof that a screenshot of another window is a compositor artifact.
         target = (w, h, x, y)
         if target != self._geom:
             resized = self._geom is None or target[:2] != self._geom[:2]
             self.root.geometry("%dx%d+%d+%d" % target)
             self.root.update_idletasks()  # apply pending size before reading HWND dimensions
             if resized:
-                self._round_corners()
+                rad = THEMES[resolve_theme(getattr(self, "theme", DEFAULT_THEME))].get("RADIUS", 14)
+                self._round_corners(rad)
             self._redraw()
             self._geom = target
 
     def _redraw(self):
         return self.effects._redraw()
 
-    def _round_corners(self, radius=8):
+    def _round_corners(self, radius=14):
         return self.effects._round_corners(radius)
 
     def _quit(self):
@@ -1372,7 +1252,8 @@ class App:
         if self.tray_controller.available:
             self.root.withdraw()
         else:
-            self.status.config(text="托盘不可用，窗口已保留")
+            self._status_override = "托盘不可用"
+            self._render()
 
     def _init_tray(self):
         self.tray_controller.start()
@@ -1504,230 +1385,61 @@ class App:
         CFG["show_antigravity"] = self.show_antigravity.get()
         CFG["show_deepseek"] = self.show_deepseek.get()
         if persist:
-            # A clicked checkbutton is an explicit user override. Leaving this
-            # as None is how the plan-based default remains active.
             CFG["show_codex_5h"] = self.show_codex_5h.get()
             CFG["show_antigravity_5h"] = self.show_antigravity_5h.get()
             CFG["show_ag_reset"] = self.show_ag_reset.get()
-        visible = {name: bool(getattr(self, "show_" + name).get())
-                   for name in self.CARD_ORDER}
-        for card, name in zip(self._cards, self.CARD_ORDER):
-            (card.grid if visible[name] else card.grid_remove)()
-        # Exactly one divider between two neighbouring visible cards (the slot
-        # just above the lower one), so hiding a card in the middle never
-        # leaves two lines stacked together.
-        indexes = [i for i, name in enumerate(self.CARD_ORDER) if visible[name]]
-        wanted = {lower - 1 for _, lower in zip(indexes, indexes[1:])}
-        for index, divider in enumerate(self._dividers):
-            (divider.grid if index in wanted else divider.grid_remove)()
-        if persist:
             CFG["show_radar"] = self.show_radar.get()
             _save_config(CFG)
         if hasattr(self, "scheduler"):
             self._sync_credentials()
         if hasattr(self, "tray_menu"):
             self._fix_tray_metric(persist=persist)  # no startup config rewrite
-        c5_visible = visible["codex"] and self.show_codex_5h.get()
-        self._set_row_visible("c5", c5_visible)
-        a5_visible = visible["antigravity"] and self.show_antigravity_5h.get()
-        self._set_row_visible("a5", a5_visible)
-        self._set_row_visible("ag_reset", visible["antigravity"] and self.show_ag_reset.get())
-        for key in ("cr_main",):
-            if key in self.rows:
-                self._set_row_visible(key, visible["codex"] and CFG["show_radar"])
+        self._render()
         self._fit()
 
     def _apply_acrylic(self, on):
         return self.effects._apply_acrylic(on)
 
+    def _cycle_layout(self):
+        cur = resolve_layout(getattr(self, "layout", DEFAULT_LAYOUT))
+        idx = (LAYOUT_ORDER.index(cur) + 1) % len(LAYOUT_ORDER) if cur in LAYOUT_ORDER else 0
+        self._set_layout(LAYOUT_ORDER[idx])
+
+    def _set_layout(self, name):
+        name = resolve_layout(name)
+        self.layout = name
+        if hasattr(self, "_layout_var"):
+            self._layout_var.set(name)
+        if CFG.get("layout") != name:
+            CFG["layout"] = name
+            _save_config(CFG)
+        self._render()
+        self._fit()
+
+    def _cycle_theme(self):
+        cur = resolve_theme(getattr(self, "theme", DEFAULT_THEME))
+        idx = (THEME_ORDER.index(cur) + 1) % len(THEME_ORDER) if cur in THEME_ORDER else 0
+        self._set_theme(THEME_ORDER[idx])
+
     def _set_theme(self, name):
-        if name not in THEMES:
-            name = DEFAULT_CONFIG["theme"]
-        leaving_glass = getattr(self, "theme", "dark") == "glass" and name != "glass"
-        # A colour key makes every background pixel mouse-transparent on
-        # Windows, including the spaces between footer buttons. Never use it.
-        self.root.attributes("-transparentcolor", "")
-        if name == "glass" or leaving_glass:
-            try:
-                self.root.attributes("-transparentcolor", "")
-            except Exception:
-                pass
-            self._apply_acrylic(False)
-            self._acrylic_on = False
-        # Native acrylic + Tk/GDI + layered alpha can wash colored glyphs out
-        # on some Windows compositors. Keep the glass palette/alpha but never
-        # enable this second compositor. No color-key / click-through fallback.
+        name = resolve_theme(name)
+        # Never use a click-through colour key or native Acrylic washout.
+        try:
+            self.root.attributes("-transparentcolor", "")
+        except Exception:
+            pass
+        self._apply_acrylic(False)
+        self._acrylic_on = False
         self.theme = name
         if hasattr(self, "_theme_var"):
             self._theme_var.set(name)
         if CFG.get("theme") != name:
             CFG["theme"] = name
             _save_config(CFG)
-        self.theme_painter.apply(THEMES[name])
         self._render()
+        self.theme_painter.apply(THEMES[name])
+        self._round_corners(THEMES[name].get("RADIUS", 14))
         self._fit()
-
-    def _paint_backgrounds(self, palette):
-        """Inherit the containing card/root surface, including new nested widgets.
-
-        Only separators and card borders need explicit roles. Dialogs and menus
-        own their styling; do not mutate their widgets during a theme switch.
-        """
-        def visit(widget, background):
-            if isinstance(widget, (tk.Toplevel, tk.Menu)):
-                return
-            if widget in self._cards:
-                background = palette["BG_CARD"]
-                widget.configure(highlightbackground=palette["BORDER"])
-            if widget in self._dividers:
-                widget.configure(bg=palette["BORDER"])
-                return
-            if widget is self.root or isinstance(widget, (tk.Frame, tk.Label, tk.Canvas)):
-                widget.configure(bg=background)
-            for child in widget.winfo_children():
-                visit(child, background)
-        visit(self.root, palette["BG"])
-
-    PERCENT_ROW_KEYS = frozenset(("k5", "kw", "g5", "gw", "c5", "cw", "a5", "aw", "a3p"))
-
-    def _paint_card_accents(self, palette):
-        """Draw crisp left brand accent strips, subtle header hairlines, and micro progress bars."""
-        for name, canvas in self._card_accents.items():
-            canvas.configure(bg=palette["BG_CARD"])
-            self._draw_accent(name, canvas, palette)
-        for name, rule in self._head_rules.items():
-            rule.configure(bg=palette["BG_CARD"])
-            self._draw_rule(rule, palette)
-        for key in self._bars:
-            self._bars[key].configure(bg=palette["BG_CARD"])
-            self._bar_state.pop(key, None)
-            pct, stale = self._bar_values.get(key, (None, False))
-            self._draw_bar(key, pct, stale)
-
-    def _draw_accent(self, name, canvas, palette):
-        h = max(canvas.winfo_height(), 24)
-        canvas.delete("all")
-        color = palette.get("CARD_ACCENTS", palette["BRANDS"]).get(name, palette["ACCENT"])
-        canvas.create_rectangle(0, 0, 3, h, fill=color, outline="")
-
-    def _draw_rule(self, canvas, palette):
-        w = max(canvas.winfo_width(), 1)
-        canvas.delete("all")
-        canvas.create_line(0, 0, w, 0, fill=palette["BORDER"])
-
-    def _draw_bar(self, key, pct, stale=False):
-        canvas = self._bars.get(key)
-        if canvas is None:
-            return
-        self._bar_values[key] = (pct, stale)
-        palette = THEMES.get(getattr(self, "theme", "dark"), THEMES["dark"])
-        if pct is None:
-            canvas.grid_remove()
-            self._bar_state.pop(key, None)
-            return
-        if self.rows[key][0].winfo_manager():
-            canvas.grid()
-        w = max(canvas.winfo_width(), 1)
-        h = max(canvas.winfo_height(), 3)
-        clamped = max(0, min(100, int(round(pct))))
-        if stale:
-            fill = palette["FG_DIM"]
-        elif clamped <= 15:
-            fill = palette["DANGER"]
-        elif clamped <= 30:
-            fill = palette["WARNING"]
-        else:
-            accents = palette.get("CARD_ACCENTS", palette["BRANDS"])
-            fill = accents.get(self._bar_card.get(key), palette["ACCENT"])
-        track = palette.get("TRACK", palette["BORDER"])
-        state = (w, h, clamped, fill, track)
-        if self._bar_state.get(key) == state:
-            return
-        self._bar_state[key] = state
-        canvas.delete("all")
-        canvas.create_rectangle(0, 0, w, h, fill=track, outline="")
-        if clamped > 0:
-            canvas.create_rectangle(0, 0, max(3, int(round(w * clamped / 100.0))), h,
-                                    fill=fill, outline="")
-
-    def _section(self, row, title, color, lines):
-        f = tk.Frame(self.content, bg=BG_CARD,
-                     highlightbackground="#2d3752", highlightthickness=1)
-        f.grid(row=row, column=0, sticky="ew", padx=11,
-               pady=(8, 0) if row == 1 else (3, 0))
-        f.grid_columnconfigure(2, weight=1)
-        self._cards.append(f)
-        # Column widths are equalised across cards in _sync_columns(); nothing is
-        # fixed here, so each column is only as wide as its content needs.
-        # Title and renewal share their own full-width row. The title is packed
-        # left and the renewal is placed at the third column's x (set in
-        # _sync_columns), so the renewal lines up with the notes below it and
-        # the two can never overlap. The row is placed, with a spacer keeping
-        # its height in the grid, so the header cannot influence the columns.
-        spacer = tk.Frame(f, bg=BG_CARD, height=self._head_height)
-        spacer.grid(row=0, column=0, columnspan=3, pady=(5, 1))
-        head = tk.Frame(f, bg=BG_CARD)
-        head.place(x=10, y=5, relwidth=1, width=-14, height=self._head_height)
-        title_lbl = tk.Label(head, text=title, fg=color, bg=BG_CARD,
-                             font=FONT_TITLE, anchor="w")
-        title_lbl.pack(side="left")
-        renew_lbl = tk.Label(head, text="", bg=BG_CARD, anchor="w",
-                             font=FONT_TEXT)
-        renew_lbl.place(x=0, y=1)
-        self.section_titles[title] = title_lbl
-        self.section_renews[title] = renew_lbl
-        # Subtle 3px left brand accent strip via place() so grid columns stay untouched.
-        accent = tk.Canvas(f, width=3, highlightthickness=0, bd=0, bg=BG_CARD)
-        accent.place(x=0, y=5, width=3, relheight=1, height=-10)
-        accent.bind("<Configure>", lambda e, n=title, c=accent: self._draw_accent(
-            n, c, THEMES.get(self.theme, THEMES["dark"])))
-        self._card_accents[title] = accent
-        # Crisp 1px header hairline separator inside each Bento card (width=1 avoids pushing columns).
-        rule = tk.Canvas(f, width=1, height=1, highlightthickness=0, bd=0, bg=BG_CARD)
-        rule.grid(row=1, column=0, columnspan=3, sticky="ew", padx=(10, 10), pady=(1, 4))
-        rule.bind("<Configure>", lambda e, c=rule: self._draw_rule(
-            c, THEMES.get(self.theme, THEMES["dark"])))
-        self._head_rules[title] = rule
-        for idx, line in enumerate(lines):
-            key, name = line[0], line[1]
-            grid_row = 2 + idx * 2
-            is_last = (idx == len(lines) - 1)
-            has_bar = key in self.PERCENT_ROW_KEYS
-            row_pady = (1, 0) if has_bar else (1, 6 if is_last else 2)
-            nl = tk.Label(f, text=name, fg=FG_DIM, bg=BG_CARD,
-                          font=FONT_TEXT, anchor="w")
-            nl.grid(row=grid_row, column=0, sticky="w", padx=(10, 0), pady=row_pady)
-            self._name_labels.append(nl)
-            self.row_labels[key] = (nl,)
-            # One shared, left-aligned numeric column for every card.
-            pct = tk.Label(f, text="…", fg=FG_TEXT, bg=BG_CARD,
-                           font=FONT_VALUE, anchor="w")
-            pct.grid(row=grid_row, column=1, sticky="w", padx=(4, 0), pady=row_pady)
-            rst = tk.Label(f, text="", fg=FG_DIM, bg=BG_CARD,
-                           font=FONT_TEXT, anchor="w")
-            rst.grid(row=grid_row, column=2, sticky="w", padx=(8, 10), pady=row_pady)
-            self.rows[key] = (pct, rst)
-            if has_bar:
-                bar_h = max(3, int(round(3 * getattr(self.theme_painter, "scale", 1.0))))
-                bar = tk.Canvas(f, width=1, height=bar_h, highlightthickness=0, bd=0, bg=BG_CARD)
-                bar.grid(row=grid_row + 1, column=0, columnspan=3, sticky="ew",
-                         padx=(10, 10), pady=(2, 6 if is_last else 3))
-                bar.grid_remove()
-                self._bars[key] = bar
-                self._bar_card[key] = title
-                bar.bind("<Configure>", lambda e, k=key: self._draw_bar(
-                    k, *self._bar_values.get(k, (None, False))))
-
-    def _bind(self, wgt):
-        if getattr(wgt, "_no_drag", False):
-            return
-        wgt.bind("<ButtonPress-1>", self._drag_start)
-        wgt.bind("<B1-Motion>", self._drag_move)
-        wgt.bind("<ButtonRelease-1>", self._drag_end)
-        wgt.bind("<Double-Button-1>", lambda e: self.refresh_async())
-        wgt.bind("<Button-3>", self._menu)
-        for child in wgt.winfo_children():
-            self._bind(child)
 
     def _drag_start(self, e):
         # Toplevel bindtags also receive child events, even when _bind skipped
@@ -1782,12 +1494,8 @@ class App:
         self.root.attributes("-topmost", self.topmost.get())
 
     def _set_egress(self, text):
-        if text:
-            self.egress_label.configure(text=text)
-            self.egress_label.grid()
-        else:
-            self.egress_label.configure(text='')
-            self.egress_label.grid_remove()
+        self._egress_text = text or ""
+        self._render()
         if self.root.state() != 'withdrawn':
             self._fit()
 
@@ -1813,7 +1521,8 @@ class App:
         enabled = self.show_egress_auto.get()
         if not _save_config({**CFG, 'show_egress_auto': enabled}):
             self.show_egress_auto.set(CFG['show_egress_auto'])
-            self.status.configure(text='自动检测设置保存失败')
+            self._status_override = '保存失败'
+            self._render()
             return
         CFG['show_egress_auto'] = enabled
         if enabled:
@@ -2068,7 +1777,7 @@ class App:
                 "data": self.data, "errors": self.errors, "ui_error": self._ui_error,
                 "success_at": {name: datetime.fromtimestamp(ts).isoformat(timespec="seconds")
                                for name, ts in self._success_at.items()},
-                "queries": self._diagnostics, "status_text": self.status.cget("text"),
+                "queries": self._diagnostics, "status_text": self._status_text,
                 "update": {"busy": self.updater.busy, "last_error": self.updater.last_error},
                 "history_write_failed": self.history.failed,
                 "active": [name for name, state in self.scheduler.states.items() if state["worker"]],
@@ -2160,112 +1869,43 @@ class App:
                 # Idle: one cheap check / second, no image allocation, disk or network I/O.
                 self.root.after(250 if self.scheduler.active else 1000, self._poll)
 
-    def _set_row(self, key, pct, reset_text):
-        pl, rl = self.rows[key]
-        if pct is None:
-            pl.config(text="--")
-            rl.config(text="")
-            self._draw_bar(key, None, False)
-        else:
-            base = THEMES[getattr(self, "theme", "dark")]["FG_TEXT"]
-            color = base if pct > 30 else (THEMES[self.theme]["WARNING"] if pct > 15 else THEMES[self.theme]["DANGER"])
-            pl.config(text=f"{pct}%", fg=color)
-            rl.config(text=reset_text if reset_text else "")
-            self._draw_bar(key, pct, False)
-
-    def _set_row_visible(self, key, visible):
-        """Show/hide a complete quota row without leaving an empty label."""
-        widgets = [self.row_labels[key][0], *self.rows[key]]
-        for wgt in widgets:
-            (wgt.grid if visible else wgt.grid_remove)()
-        bar = self._bars.get(key)
-        if bar is not None:
-            if not visible:
-                bar.grid_remove()
-            elif self._bar_values.get(key, (None, False))[0] is not None:
-                bar.grid()
-
-    def _set_amount(self, key, amount, currency, note="", warn=True, whole_width=3):
-        """Render money instead of a percentage (pay-as-you-go balances).
-
-        Both money rows pad their integer part to the same width, so all of them
-        share the currency symbol position and the decimal point."""
-        pl, rl = self.rows[key]
+    @staticmethod
+    def _fmt_money(amount, currency):
         if amount is None:
-            pl.config(text="--")
-            rl.config(text=note)
-            return
+            return "--"
         symbols = {"CNY": "¥", "USD": "$"}
         symbol = symbols.get(currency, currency + " " if currency else "")
-        whole, _, cents = f"{amount:,.2f}".partition(".")
-        pad = MONEY_PAD * max(whole_width - len(whole), 0)
-        text = "%s%s%s.%s" % (symbol, pad, whole, cents)
-        if 0 < amount < .01:
-            text = '<' + symbol + '0.01'
-        elif amount >= 1000000:
-            unit, divisor = ('亿', 100000000) if amount >= 100000000 else ('万', 10000)
-            text = f'{symbol}{amount/divisor:,.2f}{unit}'
-        base = THEMES[getattr(self, "theme", "dark")]["FG_TEXT"]
-        # Money has no natural percentage, so warn on an absolute threshold.
-        limit = CFG.get("deepseek_low_balance") or 0
-        try:
-            limit = float(limit)
-        except (TypeError, ValueError):
-            limit = 0.0
-        color = base
-        if warn and limit > 0 and amount <= limit:
-            color = THEMES[self.theme]["DANGER"] if amount <= limit / 4 else THEMES[self.theme]["WARNING"]
-        pl.config(text=text, fg=color)
-        rl.config(text=note)
+        if 0 < amount < 0.01:
+            return "<" + symbol + "0.01"
+        if amount >= 1000000:
+            unit, divisor = ("亿", 100000000) if amount >= 100000000 else ("万", 10000)
+            return f"{symbol}{amount / divisor:,.2f}{unit}"
+        return f"{symbol}{amount:,.2f}"
 
-    def _set_custom(self, key, value, note="", color=None):
-        """Rows that are neither a percentage nor money (counts, token volume)."""
-        pl, rl = self.rows[key]
-        pl.config(text="--" if value is None else str(value),
-                  fg=color or THEMES[getattr(self, "theme", "dark")]["FG_TEXT"])
-        rl.config(text=note or "")
-
-    def _render_radar(self):
-        """Show the selected public reset-radar window."""
-        win = CFG.get("radar_window", 24)
-
-        key = "cr_main48" if win == 48 else "cr_main24"
-        main_pct = self.data.get(key)
-        view = radar_view(self.data, win)
-        if view:
-            main_pct = view['score']
-            if view['phase'] == 'completed':
-                reset = self.data.get('cr_main_reset_at')
-                self._set_custom('cr_main', '已重置', datetime.fromtimestamp(reset).strftime('%m-%d %H:%M'))
-                return
-            if main_pct is None:
-                self._set_custom('cr_main', '已预告' if view['phase'] == 'announced' else '--',
-                                 '待重置' if view['phase'] == 'announced' else view['note'])
-            else:
-                self._set_row('cr_main', main_pct, view['note'])
+    def _slot_pct(self, source, key, label, reset_fmt, enabled, unconfigured_hint, extra_note=""):
+        d = self.data
+        pct = d.get(key + "_pct")
+        if source not in enabled:
+            return {"label": label, "pct": None, "text": "--", "note": unconfigured_hint, "stale": True}
+        transport_stale = self._transport_stale(source)
+        expired = self._window_expired(key) or (
+            source == "codex"
+            and not any(d.get(k + "_reset") for k in ("c5", "cw"))
+            and bool(d.get("c_window_expired"))
+        )
+        stale = transport_stale or expired
+        text = "--" if pct is None else (f"{pct}% ·旧" if transport_stale else f"{pct}%")
+        if extra_note:
+            note = extra_note
+        elif expired and not transport_stale:
+            note = "窗口已过期"
+        elif transport_stale:
+            note = error_label(self.errors.get(source), source) or self._stale_text(source)
         else:
-            self._set_row("cr_main", main_pct, f"{win}h概率")
-        if main_pct is not None:
-            direction = getattr(self, '_radar_trends', {}).get(key, 0)
-            color = THEMES[self.theme]['RADAR_UP' if direction > 0 else 'RADAR_DOWN'] if direction else (
-                THEMES[self.theme]["WARNING"] if main_pct >= 80 else THEMES[self.theme]["FG_DIM"])
-            self.rows["cr_main"][0].config(fg=color)
+            note = reset_fmt or ""
+        return {"label": label, "pct": pct, "text": text, "note": note, "stale": stale}
 
-    def _render_ag_reset(self):
-        """Show confirmed/announced Antigravity global resets (never fake forecasts)."""
-        view = ag_reset_view(self.data)
-        palette = THEMES[self.theme]
-        if not view:
-            self._set_custom("ag_reset", "--", "")
-            return
-        if view["recent"]:
-            color = palette["RADAR_DOWN"] if view["kind"] == "full" else palette["WARNING"]
-        else:
-            color = palette["FG_DIM"]
-        self._set_custom("ag_reset", view["value"], view["note"], color)
-        self.rows["ag_reset"][1].config(fg=palette["FG_DIM"])
-
-    def _render(self):
+    def _build_view_model(self):
         d = self.data
         today = date.today().isoformat()
         if d.get("ds_tokens_day") != today:
@@ -2273,231 +1913,280 @@ class App:
             d.pop("ds_tokens_fresh", None)
         if d.get("ds_spend_day") and d["ds_spend_day"] != today:
             d["ds_spend"] = None
-        # The Kimi usage endpoint may omit membership.level. The local display
-        # override and renewal date must still be rendered in that case.
-        k_plan = CFG.get("kimi_plan_name") or d.get("k_plan") or ""
-        if k_plan or CFG.get("renew_kimi"):
-            self._set_title("Kimi", "Kimi · " + k_plan)
-            self.section_renews["Kimi"].config(
-                text="续订 " + CFG.get("renew_kimi", ""), fg=THEMES[self.theme]["KIMI_SOFT"])
-        if d.get("c_plan"):
-            c_plan = CFG.get("codex_plan_name") or (
-                d["c_plan"] + CFG.get("codex_plan_suffix", ""))
-            self._set_title("Codex", "Codex · " + c_plan)
-            self.section_renews["Codex"].config(
-                text="续订 " + CFG.get("renew_codex", ""), fg=THEMES[self.theme]["CODEX_SOFT"])
-        if d.get("g_plan"):
-            g_title = "GLM" + ((" · " + CFG["glm_plan_name"])
-                               if CFG.get("glm_plan_name") else "")
-            self._set_title("GLM", g_title)
-            renew_g = CFG.get("renew_glm", "")
-            self.section_renews["GLM"].config(
-                text=("续订 " + renew_g) if renew_g and renew_g != "MM-DD" else "",
-                fg=THEMES[self.theme]["GLM_SOFT"])
-        a_plan = CFG.get("antigravity_plan_name") or d.get("a_plan") or ""
-        a_title = "Antigravity" + ((" · " + a_plan) if a_plan else "")
-        self._set_title("Antigravity", a_title)
-        renew_a = CFG.get("renew_antigravity", "")
-        self.section_renews["Antigravity"].config(
-            text=("续订 " + renew_a) if renew_a and renew_a != "MM-DD" else "",
-            fg=THEMES[self.theme]["ANTIGRAVITY_SOFT"])
-        self._set_row("k5", d.get("k5_pct"), _countdown(d.get("k5_reset")))
-        self._set_row("kw", d.get("kw_pct"), _fmt_reset(d.get("kw_reset")))
-        # Visibility is a user/menu setting with a plan-aware default. The row
-        # intentionally remains visible as "--" when enabled but the API does
-        # not expose a 5-hour window yet.
-        self._set_row_visible("c5", CFG.get("show_codex", True)
-                              and self.show_codex_5h.get())
-        self._set_row("c5", d.get("c5_pct"),
-                      _countdown(d.get("c5_reset")) if d.get("c5_reset") else "")
-        self._set_row("cw", d.get("cw_pct"), _fmt_reset(d.get("cw_reset")))
-        # Only show account credits when the server actually supplies a balance.
-        auto_balance = d.get("c_auto_balance")
-        self._set_row_visible("c_auto", auto_balance is not None)
-        self._set_custom("c_auto", f"{int(auto_balance + 0.5):,}" if auto_balance is not None else None)
-        # Reset vouchers: hide the row when there are none (or when disabled).
-        count, expiry, credit_note = credit_status(d)
-        show_credits = bool(CFG.get("show_codex_credits", True)) and bool(count or credit_note.startswith('已到期'))
-        self._set_row_visible("cr_credit", show_credits)
-        if show_credits:
-            note = credit_note
-            if finite(expiry):
-                note = _fmt_day(expiry) + " 到期"
-                if credit_note:
-                    note = _fmt_day(expiry) + ' ' + credit_note
-            new, expiring = voucher_colors(self._credit_observation, time.time(), expiry)
-            self._set_custom("cr_credit", f"{int(count or 0)} 张", note,
-                             THEMES[self.theme]['DANGER' if new else 'FG_TEXT'])
-            self.rows['cr_credit'][1].config(fg=THEMES[self.theme]['DANGER' if expiring else 'FG_DIM'])
-        self._set_row("g5", d.get("g5_pct"),
-                      _countdown(d.get("g5_reset")) if d.get("g5_reset") else "")
-        self._set_row("gw", d.get("gw_pct"), _fmt_reset(d.get("gw_reset")))
-        # Antigravity: Gemini 5h/weekly + compact optional 3P pool + optional AI Credits + global reset monitor.
-        ag_visible = bool(CFG.get("show_antigravity", False))
-        self._set_row_visible("a5", ag_visible and self.show_antigravity_5h.get())
-        a5_note = ("周满暂停" if d.get("a5_disabled")
-                   else (_countdown(d.get("a5_reset")) if d.get("a5_reset") else ""))
-        self._set_row("a5", d.get("a5_pct"), a5_note)
-        self._set_row("aw", d.get("aw_pct"),
-                      _fmt_reset(d.get("aw_reset")) if d.get("aw_reset") else "")
-        a3p_w, a3p_5 = d.get("a3p_pct"), d.get("a3p5_pct")
-        show_a3p = (ag_visible and bool(CFG.get("show_antigravity_3p", True))
-                    and (a3p_w is not None or a3p_5 is not None))
-        self._set_row_visible("a3p", show_a3p)
-        if show_a3p:
-            a3p_primary = a3p_w if a3p_w is not None else a3p_5
-            if a3p_w is not None and a3p_5 is not None:
-                day_suffix = f" · {_fmt_day(d.get('a3p_reset'))}" if d.get("a3p_reset") else ""
-                a3p_note = f"5h {a3p_5}%{day_suffix}"
-            elif a3p_w is not None and d.get("a3p_reset"):
-                a3p_note = _fmt_reset(d.get("a3p_reset"))
-            elif a3p_5 is not None and d.get("a3p5_reset"):
-                a3p_note = _countdown(d.get("a3p5_reset"))
-            else:
-                a3p_note = ""
-            self._set_row("a3p", a3p_primary, a3p_note)
-        else:
-            self._draw_bar("a3p", None, False)
-        a_credits = d.get("a_credits")
-        show_a_credits = ag_visible and finite(a_credits)
-        self._set_row_visible("a_credits", show_a_credits)
-        if show_a_credits:
-            c_text = f"{int(round(a_credits)):,}" if a_credits >= 10 or float(a_credits).is_integer() else f"{a_credits:.1f}"
-            c_enabled = d.get("a_credits_enabled")
-            c_note = "超额已开" if c_enabled is True else ("超额未开" if c_enabled is False else "")
-            c_color = THEMES[self.theme]["WARNING"] if 0 < a_credits <= 10 else THEMES[self.theme]["FG_TEXT"]
-            self._set_custom("a_credits", c_text, c_note, c_color)
-            self.rows["a_credits"][1].config(fg=THEMES[self.theme]["FG_DIM"])
-        self._set_row_visible("ag_reset", ag_visible and bool(CFG.get("show_ag_reset", True)))
-        self._render_ag_reset()
-        # DeepSeek is pay-as-you-go: the card shows money, not a percentage.
-        if d.get("ds_plan") or d.get("ds_balance") is not None:
-            self._set_title("DeepSeek", "DeepSeek")
-            self.section_renews["DeepSeek"].config(text="按量付费", fg=THEMES[self.theme]["DEEPSEEK_SOFT"])
-        # Both money rows share one integer width, so their currency symbols and
-        # decimal points line up (¥114.05 / ¥  4.68).
-        money = [v for v in (d.get("ds_balance"), d.get("ds_spend"))
-                 if isinstance(v, (int, float)) and not isinstance(v, bool)]
-        whole_width = max([len(f"{v:,.2f}".partition(".")[0]) for v in money] or [3])
-        if d.get("ds_balance") is not None:
-            # Use the current clock, not the last balance refresh timestamp.
-            if d.get("ds_available", True):
-                note, peak = tariff_status(datetime.now(timezone.utc), DEEPSEEK_HOLIDAYS)
-            else:
-                note = "账号不可用"
-                self.rows['ds'][1].config(fg=THEMES[self.theme]['FG_DIM'])
-            self._set_amount("ds", d.get("ds_balance"), d.get("ds_currency") or "",
-                             note, whole_width=whole_width)
-            if d.get('ds_available', True):
-                self.rows['ds'][1].config(fg=THEMES[self.theme][
-                    'DANGER' if peak else 'RADAR_DOWN' if peak is False else 'FG_DIM'])
-        else:
-            self._set_amount('ds', None, '')
-            self.rows['ds'][1].config(fg=THEMES[self.theme]['FG_DIM'])
-        # Today's spend is estimated from balance changes, never colour-warned.
-        # Its note shows how many tokens the local Harness used today, when that
-        # can be read (see local_harness_tokens); otherwise it stays empty.
-        metric = CFG.get("deepseek_token_metric", "total")
-        tokens = d.get("ds_tokens_" + ("fresh" if metric == "fresh" else "total"))
-        if self._transport_stale("tokens"):
-            tokens = None
-        token_text = _fmt_tokens(tokens) if metric != "off" else None
-        token_note = (token_text + ' tok') if token_text is not None else ''
-        if not token_note and metric != 'off' and self.errors.get('tokens'):
-            token_note = error_label(self.errors['tokens'])
-        self._set_amount("ds_spend", d.get("ds_spend"), d.get("ds_currency") or "",
-                         token_note,
-                         warn=False, whole_width=whole_width)
-        self._render_radar()
+
         enabled = self._enabled_sources()
-        for source, keys in {"kimi": ("k5", "kw"),
-                             "codex": ("c5", "cw", "c_auto", "cr_credit"),
-                             "glm": ("g5", "gw"), "main": ("cr_main",),
-                             "antigravity": ("a5", "aw", "a3p", "a_credits"),
-                             "ag_reset": ("ag_reset",),
-                             "deepseek": ("ds", "ds_spend")}.items():
-            if source in ('codex', 'kimi', 'glm', 'antigravity') and source in enabled and not self._transport_stale(source):
-                for key in keys:
-                    if key in ('cr_credit', 'c_auto', 'a_credits'):
-                        continue
-                    if self._window_expired(key) or (source == 'codex' and not any(d.get(k + "_reset") for k in ("c5", "cw"))
-                                                    and d.get("c_window_expired")):
-                        self.rows[key][1].config(text="窗口已过期")
-                        self.rows[key][0].config(fg=THEMES[self.theme]["FG_DIM"])
-                        if key in self._bars:
-                            self._draw_bar(key, self._bar_values.get(key, (None, False))[0], True)
-            elif source in enabled and self._is_stale(source):
-                text = error_label(self.errors.get(source), source) or (
-                    radar_status(d, CFG.get('radar_window', 24), source in self._verified)['reason']
-                    if source == 'main' else
-                    ag_reset_status(d, source in self._verified)['reason']
-                    if source == 'ag_reset' else
-                    self._stale_text(source))
-                for key in keys:
-                    # Preserve business metadata (especially voucher expiry).
-                    value, note_label = self.rows[key]
-                    old_value = str(value.cget('text'))
-                    if old_value not in ('--', '…'):
-                        value.config(text=old_value.removesuffix(' ·旧') + ' ·旧')
-                    if source in ('main', 'ag_reset') or not note_label.cget('text') or note_label.cget('text') == '?':
-                        note_label.config(text=text)
-                    self.rows[key][0].config(fg=THEMES[self.theme]["FG_DIM"])
-                    if key in self._bars:
-                        self._draw_bar(key, self._bar_values.get(key, (None, False))[0], True)
+        enabled_set = set(enabled)
+        cards = []
+
+        # 1. Kimi (compact dual-window card)
+        if CFG.get("show_kimi", True):
+            k_plan = CFG.get("kimi_plan_name") or d.get("k_plan") or ""
+            renew_k = CFG.get("renew_kimi", "")
+            cards.append({
+                "id": "kimi", "kind": "dual", "brand": "Kimi", "plan": k_plan,
+                "right_tag": ("续订 " + renew_k) if renew_k and renew_k != "MM-DD" else "",
+                "five_h": self._slot_pct("kimi", "k5", "每5小时", _countdown(d.get("k5_reset")), enabled_set, "未登录"),
+                "weekly": self._slot_pct("kimi", "kw", "每周", _fmt_reset(d.get("kw_reset")) if d.get("kw_reset") else "", enabled_set, "未登录"),
+            })
+
+        # 2. GLM (compact dual-window card; pairs side-by-side with Kimi when both on!)
+        if CFG.get("show_glm", False):
+            g_plan = CFG.get("glm_plan_name") or ""
+            renew_g = CFG.get("renew_glm", "")
+            cards.append({
+                "id": "glm", "kind": "dual", "brand": "GLM", "plan": g_plan,
+                "right_tag": ("续订 " + renew_g) if renew_g and renew_g != "MM-DD" else "",
+                "five_h": self._slot_pct("glm", "g5", "每5小时", _countdown(d.get("g5_reset")) if d.get("g5_reset") else "", enabled_set, "未配置 Key"),
+                "weekly": self._slot_pct("glm", "gw", "每周", _fmt_reset(d.get("gw_reset")) if d.get("gw_reset") else "", enabled_set, "未配置 Key"),
+            })
+
+        # 3. Codex (flagship Bento card with weekly hero + optional 5h/ring + voucher & radar pills)
+        if CFG.get("show_codex", True):
+            c_plan = CFG.get("codex_plan_name") or (
+                (d.get("c_plan") or "") + CFG.get("codex_plan_suffix", "")
+            )
+            renew_c = CFG.get("renew_codex", "")
+            cw_reset = (_fmt_reset(d.get("cw_reset")) + " 重置") if d.get("cw_reset") else ""
+            primary = self._slot_pct("codex", "cw", "每周余量", cw_reset, enabled_set, "未登录")
+            secondary = None
+            if self.show_codex_5h.get():
+                secondary = self._slot_pct("codex", "c5", "5小时窗口",
+                                           _countdown(d.get("c5_reset")) if d.get("c5_reset") else "",
+                                           enabled_set, "未登录")
+            pills = []
+            # Reset vouchers pill
+            count, expiry, credit_note = credit_status(d)
+            if bool(CFG.get("show_codex_credits", True)) and bool(count or credit_note.startswith("已到期")):
+                exp_str = (_fmt_day(expiry) + "到期") if finite(expiry) else credit_note
+                if finite(expiry) and credit_note:
+                    exp_str = _fmt_day(expiry) + " " + credit_note
+                new_v, expiring_v = voucher_colors(self._credit_observation, time.time(), expiry)
+                v_stale = "codex" in enabled_set and self._transport_stale("codex")
+                v_text = f"重置券 {int(count or 0)}张" + (f" · {exp_str}" if exp_str else "")
+                if v_stale:
+                    v_text += " ·旧"
+                pills.append({
+                    "text": v_text,
+                    "tone": "FG_DIM" if v_stale else ("DANGER" if (new_v or expiring_v) else "WARNING"),
+                })
+            # Auto credits balance pill (only when present)
+            auto_balance = d.get("c_auto_balance")
+            if auto_balance is not None:
+                pills.append({"text": f"自动额度 {int(auto_balance + 0.5):,}", "tone": "ACCENT"})
+            # Tibo Radar pill (strict signal lifecycle, zero fake cadence)
+            if CFG.get("show_radar", True):
+                win = CFG.get("radar_window", 24)
+                r_key = "cr_main48" if win == 48 else "cr_main24"
+                view = radar_view(d, win)
+                r_stale = "main" in enabled_set and self._is_stale("main")
+                r_tone = None
+                if view:
+                    if view["phase"] == "completed":
+                        ts = d.get("cr_main_reset_at")
+                        r_text = f"Tibo 已重置 {datetime.fromtimestamp(ts).strftime('%m-%d %H:%M')}"
+                        r_tone = "RADAR_DOWN"
+                    elif view["score"] is not None:
+                        r_text = f"Tibo {view['note']} {view['score']}%"
+                        direction = getattr(self, "_radar_trends", {}).get(r_key, 0)
+                        r_tone = ("RADAR_UP" if direction > 0 else "RADAR_DOWN") if direction else (
+                            "WARNING" if view["score"] >= 80 else None
+                        )
+                    else:
+                        r_text = f"Tibo {view['note']}"
+                else:
+                    raw_pct = d.get(r_key)
+                    r_text = f"Tibo {raw_pct}% ({win}h)" if raw_pct is not None else "Tibo 待查询"
+                    if raw_pct is not None:
+                        direction = getattr(self, "_radar_trends", {}).get(r_key, 0)
+                        if direction:
+                            r_tone = "RADAR_UP" if direction > 0 else "RADAR_DOWN"
+                if r_stale:
+                    reason = error_label(self.errors.get("main"), "main") or radar_status(
+                        d, win, "main" in self._verified)["reason"]
+                    r_text = f"Tibo {reason or '旧'}"
+                    r_tone = None
+                pills.append({"text": r_text, "tone": r_tone})
+            cards.append({
+                "id": "codex", "kind": "flagship", "brand": "Codex", "plan": c_plan.strip(),
+                "right_tag": ("续订 " + renew_c) if renew_c and renew_c != "MM-DD" else "",
+                "primary": primary, "secondary": secondary, "pills": pills,
+            })
+
+        # 4. Antigravity (flagship Bento card: Gemini weekly + 5h/CTA + 3P pool + AI Credits + Global Reset)
+        if CFG.get("show_antigravity", False):
+            a_plan = CFG.get("antigravity_plan_name") or d.get("a_plan") or ""
+            renew_a = CFG.get("renew_antigravity", "")
+            aw_reset = (_fmt_reset(d.get("aw_reset")) + " 重置") if d.get("aw_reset") else ""
+            ag_connected = "antigravity" in enabled_set
+            primary = self._slot_pct("antigravity", "aw", "Gemini 每周", aw_reset, enabled_set, "待接入 agy 桥接")
+            secondary = None
+            cta = None
+            if not ag_connected:
+                cta = ("setup_agy", "接入 agy 桥接")
+            elif self.show_antigravity_5h.get():
+                a5_extra = "周满暂停" if d.get("a5_disabled") else ""
+                secondary = self._slot_pct(
+                    "antigravity", "a5", "5小时滚动",
+                    _countdown(d.get("a5_reset")) if d.get("a5_reset") else "",
+                    enabled_set, "待接入 agy", extra_note=a5_extra,
+                )
+            pills = []
+            # Compact single-pill 3P pool (Claude/GPT) — auto-hidden when absent
+            a3p_w, a3p_5 = d.get("a3p_pct"), d.get("a3p5_pct")
+            if ag_connected and CFG.get("show_antigravity_3p", True) and (a3p_w is not None or a3p_5 is not None):
+                if a3p_w is not None and a3p_5 is not None:
+                    p3_text = f"3P池 {a3p_w}% · 5h {a3p_5}%"
+                elif a3p_w is not None:
+                    p3_text = f"3P池 {a3p_w}%"
+                else:
+                    p3_text = f"3P池 5h {a3p_5}%"
+                pills.append({"text": p3_text, "tone": None})
+            # AI Credits pill — auto-hidden when absent
+            a_credits = d.get("a_credits")
+            if ag_connected and finite(a_credits):
+                c_val = f"{int(round(a_credits)):,}" if a_credits >= 10 or float(a_credits).is_integer() else f"{a_credits:.1f}"
+                c_en = d.get("a_credits_enabled")
+                c_suffix = "·开" if c_en is True else ("·关" if c_en is False else "")
+                pills.append({
+                    "text": f"AI积分 {c_val}{c_suffix}",
+                    "tone": "WARNING" if 0 < a_credits <= 10 else "ACCENT",
+                })
+            # Official global reset monitor pill (never fake forecasting!)
+            if CFG.get("show_ag_reset", True):
+                rview = ag_reset_view(d)
+                r_stale = "ag_reset" in enabled_set and self._is_stale("ag_reset")
+                if rview and not r_stale:
+                    if rview["recent"]:
+                        r_text = f"{rview['value']} {rview['note']}"
+                        r_tone = "RADAR_DOWN" if rview["kind"] == "full" else "WARNING"
+                    elif rview["kind"] == "empty":
+                        r_text = "重置 暂无记录"
+                        r_tone = None
+                    else:
+                        r_text = f"重置 {rview['value']}·{rview['note'].split()[0]}"
+                        r_tone = "RADAR_DOWN"
+                elif r_stale:
+                    reason = error_label(self.errors.get("ag_reset"), "ag_reset") or ag_reset_status(
+                        d, "ag_reset" in self._verified)["reason"]
+                    r_text = f"重置 {reason or '旧'}"
+                    r_tone = None
+                else:
+                    r_text = "重置 待查询"
+                    r_tone = None
+                pills.append({"text": r_text, "tone": r_tone})
+            cards.append({
+                "id": "antigravity", "kind": "flagship", "brand": "Antigravity", "plan": a_plan,
+                "right_tag": ("续订 " + renew_a) if renew_a and renew_a != "MM-DD" else "",
+                "primary": primary, "secondary": secondary, "cta": cta, "pills": pills,
+            })
+
+        # 5. DeepSeek (fintech ledger card)
+        if CFG.get("show_deepseek", True):
+            ds_enabled = "deepseek" in enabled_set
+            ds_stale = ds_enabled and self._is_stale("deepseek")
+            bal = d.get("ds_balance") if ds_enabled else None
+            cur = d.get("ds_currency") or ""
+            bal_text = self._fmt_money(bal, cur)
+            if ds_stale and bal is not None:
+                bal_text += " ·旧"
+            limit = 0.0
+            try:
+                limit = float(CFG.get("deepseek_low_balance") or 0)
+            except (TypeError, ValueError):
+                limit = 0.0
+            bal_tone = None
+            if ds_stale:
+                bal_tone = "FG_DIM"
+            elif bal is not None and limit > 0 and bal <= limit:
+                bal_tone = "DANGER" if bal <= limit / 4 else "WARNING"
+
+            tariff_text, tariff_tone, tariff_pill = "", None, False
+            if not ds_enabled:
+                tariff_text = "未配置 Key"
+            elif bal is not None:
+                if d.get("ds_available", True):
+                    tariff_text, peak = tariff_status(datetime.now(timezone.utc), DEEPSEEK_HOLIDAYS)
+                    tariff_tone = "DANGER" if peak else ("RADAR_DOWN" if peak is False else None)
+                    tariff_pill = peak is not None
+                else:
+                    tariff_text = "账号不可用"
+            elif ds_stale:
+                tariff_text = error_label(self.errors.get("deepseek"), "deepseek") or self._stale_text("deepseek")
+
+            spend_val = None if d.get("ds_spend_error") else (d.get("ds_spend") if ds_enabled else None)
+            spend_text = "不可用" if d.get("ds_spend_error") else self._fmt_money(spend_val, cur)
+
+            metric = CFG.get("deepseek_token_metric", "total")
+            tokens = d.get("ds_tokens_" + ("fresh" if metric == "fresh" else "total"))
+            if self._transport_stale("tokens"):
+                tokens = None
+            token_text = _fmt_tokens(tokens) if metric != "off" else None
+            token_note = (token_text + " tok") if token_text is not None else ""
+            if not token_note and metric != "off" and self.errors.get("tokens"):
+                token_note = error_label(self.errors["tokens"])
+
+            cards.append({
+                "id": "deepseek", "kind": "deepseek", "brand": "DeepSeek", "plan": "按量付费",
+                "right_tag": tariff_text, "right_tone": tariff_tone, "right_pill": tariff_pill,
+                "balance_text": bal_text, "balance_tone": bal_tone,
+                "spend_text": spend_text, "token_text": token_note, "stale": ds_stale,
+            })
+
+        # Header status pill
         stale = [name for name in enabled if self._is_stale(name)]
-        for source, keys in (('deepseek', ('ds','ds_spend')), ('glm', ('g5','gw')),
-                             ('kimi', ('k5','kw')), ('codex', ('c5','cw')),
-                             ('antigravity', ('a5','aw'))):
-            if CFG.get('show_'+source) and source not in enabled:
-                for key in keys:
-                    self.rows[key][0].configure(text='--')
-                    if key in self._bars:
-                        self._draw_bar(key, None, False)
-                    if key != 'ds_spend' or not token_note:
-                        hint = ('未配置 Key' if source in ('glm','deepseek')
-                                else '待接入 agy' if source == 'antigravity'
-                                else '未登录')
-                        self.rows[key][1].configure(text=hint, fg=THEMES[self.theme]['FG_DIM'])
-        if d.get('ds_spend_error'):
-            self.rows['ds_spend'][0].configure(text='--')
-            if not token_text:
-                self.rows['ds_spend'][1].configure(text='估算不可用')
+        active = [n for n, s in self.scheduler.states.items() if s["worker"] is not None]
         parts = []
+        status_tone = "ok"
         account_times = [self._success_at.get(name) for name in enabled
                          if name in ("kimi", "codex", "glm", "antigravity", "deepseek")]
         loaded = any(self._success_at.get(name) for name in enabled)
-        if not enabled:
-            parts.append('右键 → 快速设置')
+        if self._status_override:
+            parts.append(self._status_override)
+            self._status_override = ""
+        elif not enabled:
+            parts.append("待快速设置")
+            status_tone = "busy"
         else:
             if account_times and all(account_times):
-                parts.append("刷新时间 "
-                             + datetime.fromtimestamp(min(account_times)).strftime("%H:%M"))
+                parts.append(datetime.fromtimestamp(min(account_times)).strftime("%H:%M"))
             elif not account_times and loaded:
-                parts.append('刷新时间 ' + datetime.fromtimestamp(
-                    min(self._success_at[n] for n in enabled if self._success_at.get(n))).strftime('%H:%M'))
-            active = [n for n,s in self.scheduler.states.items() if s['worker'] is not None]
-            enabled_all = set(self._enabled_sources())
-            errors = {n:e for n,e in self.errors.items() if n in enabled_all}
-            notice = refresh_notice(active, errors, stale,
-                                    [n for n in stale if self._data_expired(n)],
-                                    [n for n in stale if n not in self._verified and self._success_at.get(n)],
-                                    {n: s['due']-time.monotonic() for n,s in self.scheduler.states.items()})
+                parts.append(datetime.fromtimestamp(
+                    min(self._success_at[n] for n in enabled if self._success_at.get(n))).strftime("%H:%M"))
+            errors = {n: e for n, e in self.errors.items() if n in enabled_set}
+            notice = refresh_notice(
+                active, errors, stale,
+                [n for n in stale if self._data_expired(n)],
+                [n for n in stale if n not in self._verified and self._success_at.get(n)],
+                {n: s["due"] - time.monotonic() for n, s in self.scheduler.states.items()},
+            )
             if notice:
                 parts.append(notice)
+                status_tone = "error" if errors or stale else "busy"
             elif not loaded:
-                parts.append('等待查询')
+                parts.append("等待查询")
+                status_tone = "busy"
             if self.tray_controller.failed:
-                parts.append("托盘不可用")
-        if not parts:
-            parts.append("加载中…")
+                parts.append("无托盘")
         if CONFIG_ISSUES:
-            parts.append('配置异常')
-        if self._ui_error == 'CacheWriteFailed' or CONFIG_SAVE_FAILED:
-            parts.append('保存失败')
+            parts.append("配置异常")
+            status_tone = "error"
+        if self._ui_error == "CacheWriteFailed" or CONFIG_SAVE_FAILED:
+            parts.append("保存失败")
+            status_tone = "error"
         if self.history.failed:
-            parts.append('记录失败')
-        self.status.config(text="  ".join(parts),
-                           fg=THEMES[self.theme]["DANGER"] if stale else THEMES[self.theme]["FG_DIM"])
+            parts.append("记录失败")
+        status_text = " · ".join(parts) if parts else "就绪"
+        self._status_text = status_text
+        return {
+            "layout": getattr(self, "layout", DEFAULT_LAYOUT),
+            "status_text": status_text,
+            "status_tone": status_tone,
+            "egress": self._egress_text,
+            "cards": cards,
+        }
+
+    def _render(self):
+        self.view_model = self._build_view_model()
         self.theme_painter.update()
 
     def _network_settings(self):
@@ -2519,7 +2208,8 @@ class App:
         report, _ = doctor(sys.modules[__name__])
         self.root.clipboard_clear()
         self.root.clipboard_append(report)
-        self.status.config(text='已复制脱敏诊断')
+        self._status_override = '已复制诊断'
+        self._render()
 
     def run(self):
         self.root.mainloop()

@@ -45,7 +45,9 @@ with tempfile.TemporaryDirectory(prefix='quota-package-test-') as temp:
                     p=subprocess.run([str(installed_python),'-c',f'import {module}'],capture_output=True,env=env)
                     print('fixture import',module,'exit',p.returncode,flush=True)
             raise
-        assert json.loads((dest/'config.json').read_text(encoding='utf-8'))['theme'] == 'glass'
+        installed_cfg = json.loads((dest/'config.json').read_text(encoding='utf-8'))
+        assert installed_cfg['theme'] == 'obsidian'
+        assert installed_cfg['layout'] == 'micro'
         sentinel = '{"kimi_plan_name":"TEST_ONLY","theme":"steam","show_kimi":false,"show_codex":false}'
         (dest/'config.json').write_text(sentinel,encoding='utf-8')
         run([exe,'--install','--dest',dest,'--no-autostart'])

@@ -15,6 +15,7 @@ quota_monitor.py
 widget_dialogs.py
 widget_settings.py
 widget_style.py
+widget_canvas_ui.py
 widget_themes.py
 widget_tray.py
 widget_windows.py

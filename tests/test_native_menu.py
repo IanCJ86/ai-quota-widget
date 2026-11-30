@@ -19,7 +19,7 @@ class NativeMenuTests(unittest.TestCase):
             creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         evidence = json.loads(result.stdout.strip())
-        self.assertEqual(evidence, {'completed': 46, 'errors': []})
+        self.assertEqual(evidence, {'completed': 37, 'errors': []})
 
     def test_native_redraw_never_dispatches_paint_synchronously(self):
         root = Mock()

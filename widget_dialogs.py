@@ -3,7 +3,7 @@ import calendar
 from datetime import date
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
-from widget_style import THEMES, FONT_TEXT, FONT_HINT
+from widget_style import THEMES, FONT_TEXT, FONT_HINT, resolve_theme
 
 
 class WidgetDialogs:
@@ -12,7 +12,7 @@ class WidgetDialogs:
 
     @property
     def palette(self):
-        return THEMES.get(self.config.get("theme"), THEMES["dark"])
+        return THEMES[resolve_theme(self.config.get("theme"))]
 
     def _renew_picker(self, kind):
         """Modal month/day picker (no keyboard input, no year involved).

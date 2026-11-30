@@ -90,19 +90,29 @@ def main():
             }):
                 for source, data in fixtures.items():
                     app._on_result(source, {'ok': True, 'data': data}, {})
-                for theme in ('glass', 'dark', 'light', 'steam', 'fuel', 'ink'):
+                # Default hero preview: Obsidian + Micro
+                app._set_layout('micro')
+                app._set_theme('obsidian')
+                app.root.update(); app._fit(); app.root.update()
+                capture(app.root, output / 'hero.png')
+                # Dock preview: Obsidian + Dock
+                app._set_layout('dock')
+                app._set_theme('obsidian')
+                app.root.update(); app._fit(); app.root.update()
+                capture(app.root, output / 'dock.png')
+                # Bento previews across all 4 flagship + 6 classic themes
+                app._set_layout('bento')
+                for theme in ('obsidian', 'porcelain', 'amber', 'terminal',
+                              'dark', 'light', 'steam', 'fuel', 'ink', 'glass'):
                     app._set_theme(theme)
-                    app.root.update()
-                    app._fit()
-                    app.root.update()
-                    # PNGs are reusable public previews, not temporary captures.
-                    path = output / ('hero.png' if theme == 'glass' else theme+'.png')
+                    app.root.update(); app._fit(); app.root.update()
+                    path = output / (theme + '.png')
                     capture(app.root, path)
-                    if theme != 'glass':
+                    if theme in ('obsidian', 'porcelain', 'amber', 'terminal'):
                         with Image.open(path) as image:
                             frames.append(image.convert('RGB'))
-                save_theme_gif(frames, output/'themes.gif')
-                print('Rendered glass hero + five-theme GIF with synthetic data')
+                save_theme_gif(frames, output / 'themes.gif')
+                print('Rendered micro hero, dock, 4 flagship + 6 classic themes with synthetic data')
     finally:
         fixture.tearDown()
         for frame in frames:

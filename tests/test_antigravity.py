@@ -207,11 +207,14 @@ class AntigravityUITests(unittest.TestCase):
         a._on_result("ag_reset", {"ok": True, "data": ag.parse_ag_reset(
             sample_reset_payload(datetime.fromtimestamp(now - 1800, tz=timezone.utc).isoformat(),
                                  "full", datetime.fromtimestamp(now - 60, tz=timezone.utc).isoformat()), now)}, {})
-        self.assertEqual(a.rows["aw"][0].cget("text"), "--")
-        self.assertEqual(a.rows["aw"][1].cget("text"), "待接入 agy")
-        self.assertEqual(a.rows["ag_reset"][0].cget("text"), "已重置")
-        self.assertFalse(a.rows["a3p"][0].winfo_manager())
-        self.assertFalse(a.rows["a_credits"][0].winfo_manager())
+        card = next(c for c in a.view_model["cards"] if c["id"] == "antigravity")
+        self.assertEqual(card["primary"]["text"], "--")
+        self.assertIn("待接入 agy", card["primary"]["note"])
+        self.assertIsNotNone(card.get("cta"))
+        pill_texts = [p["text"] for p in card["pills"]]
+        self.assertTrue(any("已重置" in t for t in pill_texts))
+        self.assertFalse(any("3P池" in t for t in pill_texts))
+        self.assertFalse(any("AI积分" in t for t in pill_texts))
 
         # Once agy snapshot arrives, optional 3P pool and AI credits appear cleanly.
         snap_data = {
@@ -225,16 +228,14 @@ class AntigravityUITests(unittest.TestCase):
             "antigravity": True, "main": True, "ag_reset": True, "tokens": False,
         }):
             a._on_result("antigravity", {"ok": True, "data": snap_data}, {})
-            self.assertEqual(a.section_titles["Antigravity"].cget("text"), "Antigravity · Pro")
-            self.assertEqual(a.rows["a5"][0].cget("text"), "86%")
-            self.assertEqual(a.rows["aw"][0].cget("text"), "94%")
-            self.assertTrue(a.rows["a3p"][0].winfo_manager())
-            self.assertEqual(a.rows["a3p"][0].cget("text"), "68%")
-            self.assertIn("5h 42%", a.rows["a3p"][1].cget("text"))
-            self.assertTrue(a.rows["a_credits"][0].winfo_manager())
-            self.assertEqual(a.rows["a_credits"][0].cget("text"), "42")
-            self.assertEqual(a.rows["a_credits"][1].cget("text"), "超额已开")
-            self.assertTrue(a._bars["aw"].winfo_manager())
+            card = next(c for c in a.view_model["cards"] if c["id"] == "antigravity")
+            self.assertEqual(card["plan"], "Pro")
+            self.assertEqual(card["primary"]["text"], "94%")
+            self.assertIsNotNone(card["secondary"])
+            self.assertEqual(card["secondary"]["text"], "86%")
+            pill_texts = [p["text"] for p in card["pills"]]
+            self.assertTrue(any("3P池 68%" in t and "5h 42%" in t for t in pill_texts))
+            self.assertTrue(any("AI积分 42·开" in t for t in pill_texts))
 
         # Free plan hides 5h window automatically unless explicitly overridden.
         a.settings._set_plan("antigravity", "Free")
