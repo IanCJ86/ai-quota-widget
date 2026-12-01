@@ -49,7 +49,7 @@ def refresh_notice(active, errors, stale=(), expired=(), unverified=(), retry_in
     if errors:
         if len(errors) == 1 and ('main' in errors or 'ag_reset' in errors):
             src = 'main' if 'main' in errors else 'ag_reset'
-            prefix = 'Tibo雷达·' if src == 'main' else 'AG重置监测·'
+            prefix = 'Tibo雷达·' if src == 'main' else 'AG雷达·'
             text = prefix + error_label(safe_error(errors[src]), src)
             if src in active:
                 return text + '·重试中'

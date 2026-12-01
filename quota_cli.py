@@ -27,8 +27,9 @@ PUBLIC_FIELDS = {
              'cr_main24_updated','cr_main48_updated','cr_main24_missing','cr_main48_missing',
              'cr_main_phase','cr_main_signal_at','cr_main_expires_at','cr_main_review_at',
              'cr_main_reset_at','cr_main_at'),
-    'ag_reset': ('ag_reset_phase','ag_reset_at','ag_reset_type','ag_reset_scope',
-                 'ag_reset_verified','ag_reset_updated','ag_reset_checked_at'),
+    'ag_reset': ('ag_reset_phase','ag_reset_level','ag_reset_at','ag_reset_type','ag_reset_scope',
+                 'ag_reset_verified','ag_reset_signal_at','ag_reset_scheduled_at',
+                 'ag_reset_expires_at','ag_reset_review_at','ag_reset_updated','ag_reset_checked_at'),
     'tokens': ('ds_tokens_total','ds_tokens_fresh','ds_tokens_day'),
 }
 
@@ -54,6 +55,10 @@ def safe_data(name, data):
         elif key == 'ag_reset_phase':
             from quota_antigravity import AG_RESET_PHASES
             if value in AG_RESET_PHASES:
+                output[key] = value
+        elif key == 'ag_reset_level':
+            from quota_antigravity import AG_WATCH_LEVELS
+            if value in AG_WATCH_LEVELS:
                 output[key] = value
         elif key == 'ag_reset_type':
             from quota_antigravity import AG_RESET_TYPES
@@ -226,7 +231,7 @@ def doctor(m):
         lines.append(f'{name}: {label}; {state["state"]}; 上次成功={state.get("last_success") or "无"}; '
                      f'最后错误={error_label(recent_errors.get(name)) or "无记录"}')
     lines.append('雷达：codex-reset.com，第三方预告/线索评分及完成状态，非OpenAI官方概率；本次未联网核验。')
-    lines.append('Antigravity 重置监测：gemini-resets.com，仅展示已公告的全员重置历史与时间，不提供预告；本次未联网核验。')
+    lines.append('Antigravity 雷达：gemini-resets.com，第三方排期预告/重置线索及24小时内重置状态，非Google官方排期；本次未联网核验。')
     from quota_network import settings
     try:
         modes = settings(m.CFG)
@@ -297,7 +302,7 @@ def summary(snapshot):
         if name == 'ag_reset' and row['data'].get('ag_reset_phase'):
             from quota_antigravity import ag_reset_view
             view = ag_reset_view(row['data'])
-            text = f'{view["value"]} ({view["note"]})' if view else '--'
+            text = view['text'] if view else '--'
             lines.append(f'ag_reset: {text}  [{row["error"] or states.get(row["state"], row["state"])}]')
             continue
         for key, label in labels.items():

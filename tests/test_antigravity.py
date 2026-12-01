@@ -22,7 +22,8 @@ import test_monitor as fixtures
 NOW = datetime(2026, 11, 28, 2, 15, tzinfo=timezone.utc).timestamp()
 
 
-def sample_reset_payload(announced_at=None, reset_type="full", generated_at=None):
+def sample_reset_payload(announced_at=None, reset_type="full", generated_at=None,
+                         active_watch=None, scheduled_reset=None):
     return {
         "data": {
             "latest_reset": {
@@ -35,6 +36,8 @@ def sample_reset_payload(announced_at=None, reset_type="full", generated_at=None
                 "verification": "provisional",
                 "source": {"type": "x_post", "author": "_mohansolo", "url": "https://x.com/example"},
             },
+            "active_watch": active_watch,
+            "scheduled_reset": scheduled_reset,
             "stats": {
                 "total": 17,
                 "days_since_last": 1,
@@ -86,39 +89,117 @@ def sample_statusline_payload():
 
 
 class AntigravityResetTests(unittest.TestCase):
-    def test_parses_confirmed_reset_without_social_text_or_fake_forecast(self):
+    def test_quiet_older_reset_never_shows_cadence_or_days_ago(self):
         data = validate_result("ag_reset", ag.parse_ag_reset(sample_reset_payload(), now=NOW))
-        self.assertEqual(data["ag_reset_phase"], "recorded")
+        self.assertEqual(data["ag_reset_phase"], "quiet")
         self.assertEqual(data["ag_reset_type"], "full")
-        self.assertEqual(data["ag_reset_scope"], "all")
+        self.assertEqual(len(data["ag_reset_signal_key"]), 64)
         self.assertNotIn("PUBLIC_SOCIAL_POST", str(data))
         self.assertNotIn("https://", str(data))
         self.assertNotIn("11.8", str(data))
+        view = ag.ag_reset_view(data, now=NOW)
+        self.assertEqual(view["phase"], "quiet")
+        self.assertEqual(view["text"], "暂无预告")
+        self.assertFalse(view["active"])
         self.assertFalse(ag.ag_reset_status(data, verified=True, now=NOW)["stale"])
 
-    def test_recent_vs_historical_view_and_banked_distinction(self):
-        recent_iso = datetime.fromtimestamp(NOW - 3600, tz=timezone.utc).isoformat()
-        full = ag.parse_ag_reset(sample_reset_payload(recent_iso, "full"), now=NOW)
-        self.assertEqual(ag.ag_reset_view(full, now=NOW)["value"], "已重置")
-        self.assertTrue(ag.ag_reset_view(full, now=NOW)["recent"])
+    def test_scheduled_reset_lifecycle_and_clock_expiry(self):
+        sched = {
+            "scheduled_for": datetime.fromtimestamp(NOW + 4 * 3600, tz=timezone.utc).isoformat(),
+            "reset_type": "full",
+            "status": "pending",
+            "observed_at": datetime.fromtimestamp(NOW - 600, tz=timezone.utc).isoformat(),
+            "tweet_id": "2128000000000000001",
+            "tweet_url": "https://x.com/_mohansolo/status/1",
+            "text": "PRIVATE_SHOULD_STRIP",
+        }
+        data = validate_result("ag_reset", ag.parse_ag_reset(
+            sample_reset_payload(scheduled_reset=sched), now=NOW))
+        self.assertEqual(data["ag_reset_phase"], "scheduled")
+        self.assertNotIn("PRIVATE_SHOULD_STRIP", str(data))
+        self.assertNotIn("https://", str(data))
+        view = ag.ag_reset_view(data, now=NOW)
+        self.assertEqual(view["phase"], "scheduled")
+        self.assertTrue(view["active"])
+        self.assertEqual(view["tone"], "WARNING")
+        self.assertTrue(view["text"].startswith("预告 "))
+        # Expires on the clock 2 hours after scheduled_for without another fetch
+        expired = ag.ag_reset_view(data, now=NOW + 6 * 3600 + 1)
+        self.assertEqual(expired["phase"], "expired")
+        self.assertEqual(expired["text"], "待确认")
+        self.assertFalse(expired["active"])
+
+        # awaiting_confirmation immediately maps to expired / 待确认
+        awaiting = dict(sched, status="awaiting_confirmation")
+        data_wait = ag.parse_ag_reset(sample_reset_payload(scheduled_reset=awaiting), now=NOW)
+        self.assertEqual(data_wait["ag_reset_phase"], "expired")
+        self.assertEqual(ag.ag_reset_view(data_wait, now=NOW)["text"], "待确认")
+
+    def test_active_watch_levels_expiry_and_review_guard(self):
+        strong_watch = {
+            "level": "strong",
+            "reset_type": "full",
+            "observed_at": datetime.fromtimestamp(NOW - 300, tz=timezone.utc).isoformat(),
+            "expires_at": datetime.fromtimestamp(NOW + 3600, tz=timezone.utc).isoformat(),
+            "tweet_id": "2128000000000000002",
+            "text": "WATCH_TEXT_STRIPPED",
+        }
+        data = validate_result("ag_reset", ag.parse_ag_reset(
+            sample_reset_payload(active_watch=strong_watch), now=NOW))
+        self.assertEqual(data["ag_reset_phase"], "watch")
+        self.assertEqual(data["ag_reset_level"], "strong")
+        self.assertNotIn("WATCH_TEXT_STRIPPED", str(data))
+        v = ag.ag_reset_view(data, now=NOW)
+        self.assertEqual(v["text"], "强重置信号")
+        self.assertEqual(v["tone"], "WARNING")
+        self.assertTrue(v["active"])
+        self.assertEqual(ag.ag_reset_view(data, now=NOW + 3600)["phase"], "expired")
+
+        elevated_watch = {
+            "level": "elevated",
+            "reset_type": "full",
+            "observed_at": datetime.fromtimestamp(NOW - 300, tz=timezone.utc).isoformat(),
+        }
+        data_el = validate_result("ag_reset", ag.parse_ag_reset(
+            sample_reset_payload(active_watch=elevated_watch), now=NOW))
+        v_el = ag.ag_reset_view(data_el, now=NOW)
+        self.assertEqual(v_el["text"], "重置线索")
+        self.assertEqual(v_el["tone"], "ACCENT")
+        self.assertTrue(v_el["active"])
+        # No expires_at -> review guard triggers at +48h
+        self.assertEqual(ag.ag_reset_view(data_el, now=data_el["ag_reset_review_at"])["text"], "预告待核验")
+
+    def test_completion_clears_signal_and_auto_quiets_after_24h(self):
+        recent_iso = datetime.fromtimestamp(NOW - 600, tz=timezone.utc).isoformat()
+        older_watch = {
+            "level": "strong",
+            "reset_type": "full",
+            "observed_at": datetime.fromtimestamp(NOW - 7200, tz=timezone.utc).isoformat(),
+            "expires_at": datetime.fromtimestamp(NOW + 7200, tz=timezone.utc).isoformat(),
+        }
+        full = ag.parse_ag_reset(sample_reset_payload(recent_iso, "full", active_watch=older_watch), now=NOW)
+        self.assertEqual(full["ag_reset_phase"], "completed")
+        self.assertIsNone(full["ag_reset_level"])
+        v = ag.ag_reset_view(full, now=NOW)
+        self.assertEqual(v["phase"], "completed")
+        self.assertTrue(v["text"].startswith("已重置 "))
+        # Automatically turns quiet after 24h on the clock
+        self.assertEqual(ag.ag_reset_view(full, now=NOW + 86400)["phase"], "quiet")
+        self.assertEqual(ag.ag_reset_view(full, now=NOW + 86400)["text"], "暂无预告")
 
         banked = ag.parse_ag_reset(sample_reset_payload(recent_iso, "banked"), now=NOW)
-        self.assertEqual(ag.ag_reset_view(banked, now=NOW)["value"], "已发券")
+        self.assertTrue(ag.ag_reset_view(banked, now=NOW)["text"].startswith("已发券 "))
 
         partial = ag.parse_ag_reset(sample_reset_payload(recent_iso, "partial"), now=NOW)
-        self.assertEqual(ag.ag_reset_view(partial, now=NOW)["value"], "部分重置")
-
-        old_iso = datetime.fromtimestamp(NOW - 3 * 86400, tz=timezone.utc).isoformat()
-        hist = ag.parse_ag_reset(sample_reset_payload(old_iso, "full"), now=NOW)
-        view = ag.ag_reset_view(hist, now=NOW)
-        self.assertFalse(view["recent"])
-        self.assertEqual(view["value"], "3天前")
-        self.assertTrue(view["note"].endswith("全员"))
+        self.assertTrue(ag.ag_reset_view(partial, now=NOW)["text"].startswith("部分重置 "))
 
     def test_bad_schema_future_time_and_stale_generated_at(self):
         for bad in (None, [], {}, {"data": {"latest_reset": "bad"}},
                     sample_reset_payload(announced_at=datetime.fromtimestamp(NOW + 400, tz=timezone.utc).isoformat()),
-                    sample_reset_payload(reset_type="unknown")):
+                    sample_reset_payload(reset_type="unknown"),
+                    sample_reset_payload(active_watch={"level": "bogus", "reset_type": "full", "observed_at": datetime.fromtimestamp(NOW, tz=timezone.utc).isoformat()}),
+                    sample_reset_payload(active_watch={"level": "strong", "reset_type": "full", "observed_at": datetime.fromtimestamp(NOW, tz=timezone.utc).isoformat(), "expires_at": "bad"}),
+                    sample_reset_payload(scheduled_reset={"scheduled_for": "bad", "reset_type": "full", "observed_at": datetime.fromtimestamp(NOW, tz=timezone.utc).isoformat()})):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 ag.parse_ag_reset(bad, now=NOW)
         stale_gen = datetime.fromtimestamp(NOW - 7 * 3600, tz=timezone.utc).isoformat()
@@ -198,25 +279,38 @@ class AntigravityUITests(unittest.TestCase):
     def tearDown(self):
         self.fixture.tearDown()
 
-    def test_antigravity_card_renders_pools_credits_and_reset_monitor_without_bloat(self):
+    def test_antigravity_card_renders_compact_radar_without_agy_and_upgrades_when_connected(self):
         a = self.app
         a.show_antigravity.set(True)
         a._apply_visibility(persist=False)
         now = time.time()
-        # Before agy snapshot arrives, personal rows honestly say 待接入 agy while reset works.
+        # Without agy snapshot, card renders as compact radar-only strip (zero agy nagging).
+        sched = {
+            "scheduled_for": datetime.fromtimestamp(now + 4 * 3600, tz=timezone.utc).isoformat(),
+            "reset_type": "full",
+            "status": "pending",
+            "observed_at": datetime.fromtimestamp(now - 300, tz=timezone.utc).isoformat(),
+        }
         a._on_result("ag_reset", {"ok": True, "data": ag.parse_ag_reset(
-            sample_reset_payload(datetime.fromtimestamp(now - 1800, tz=timezone.utc).isoformat(),
-                                 "full", datetime.fromtimestamp(now - 60, tz=timezone.utc).isoformat()), now)}, {})
+            sample_reset_payload(datetime.fromtimestamp(now - 3 * 86400, tz=timezone.utc).isoformat(),
+                                 "full", datetime.fromtimestamp(now - 60, tz=timezone.utc).isoformat(),
+                                 scheduled_reset=sched), now)}, {})
         card = next(c for c in a.view_model["cards"] if c["id"] == "antigravity")
-        self.assertEqual(card["primary"]["text"], "--")
-        self.assertIn("待接入 agy", card["primary"]["note"])
-        self.assertIsNotNone(card.get("cta"))
-        pill_texts = [p["text"] for p in card["pills"]]
-        self.assertTrue(any("已重置" in t for t in pill_texts))
-        self.assertFalse(any("3P池" in t for t in pill_texts))
-        self.assertFalse(any("AI积分" in t for t in pill_texts))
+        self.assertEqual(card["kind"], "radar")
+        self.assertIsNone(card.get("cta"))
+        self.assertTrue(card["radar_active"])
+        self.assertEqual(card["radar_tone"], "WARNING")
+        self.assertTrue(card["radar_text"].startswith("预告 "))
 
-        # Once agy snapshot arrives, optional 3P pool and AI credits appear cleanly.
+        # All 3 layouts render the compact radar card cleanly with zero errors.
+        from widget_canvas_ui import render_cockpit
+        for layout_name in ("micro", "bento", "dock"):
+            for theme_name in ("obsidian", "porcelain", "terminal"):
+                img, lw, lh, _ = render_cockpit(a.view_model, theme_name=theme_name, scale=1.0, layout_name=layout_name)
+                self.assertGreater(img.width, 100)
+                self.assertGreater(lh, 40)
+
+        # Once agy snapshot arrives, card upgrades to full flagship with pools, credits, and radar pill.
         snap_data = {
             "a5_pct": 86, "a5_reset": now + 7200, "a5_disabled": False,
             "aw_pct": 94, "aw_reset": now + 86400 * 4,
@@ -229,6 +323,7 @@ class AntigravityUITests(unittest.TestCase):
         }):
             a._on_result("antigravity", {"ok": True, "data": snap_data}, {})
             card = next(c for c in a.view_model["cards"] if c["id"] == "antigravity")
+            self.assertEqual(card["kind"], "flagship")
             self.assertEqual(card["plan"], "Pro")
             self.assertEqual(card["primary"]["text"], "94%")
             self.assertIsNotNone(card["secondary"])
@@ -236,6 +331,7 @@ class AntigravityUITests(unittest.TestCase):
             pill_texts = [p["text"] for p in card["pills"]]
             self.assertTrue(any("3P池 68%" in t and "5h 42%" in t for t in pill_texts))
             self.assertTrue(any("AI积分 42·开" in t for t in pill_texts))
+            self.assertTrue(any(t.startswith("AG 预告 ") for t in pill_texts))
 
         # Free plan hides 5h window automatically unless explicitly overridden.
         a.settings._set_plan("antigravity", "Free")
@@ -245,18 +341,27 @@ class AntigravityUITests(unittest.TestCase):
 
     def test_cli_summary_formats_antigravity_and_reset_cleanly(self):
         now = time.time()
+        watch = {
+            "level": "strong",
+            "reset_type": "full",
+            "observed_at": datetime.fromtimestamp(now - 300, tz=timezone.utc).isoformat(),
+            "expires_at": datetime.fromtimestamp(now + 3600, tz=timezone.utc).isoformat(),
+        }
         reset_data = ag.parse_ag_reset(sample_reset_payload(
-            datetime.fromtimestamp(now - 300, tz=timezone.utc).isoformat(),
-            "full", datetime.fromtimestamp(now - 60, tz=timezone.utc).isoformat()), now)
+            datetime.fromtimestamp(now - 3 * 86400, tz=timezone.utc).isoformat(),
+            "full", datetime.fromtimestamp(now - 60, tz=timezone.utc).isoformat(),
+            active_watch=watch), now)
+        safe = cli.safe_data("ag_reset", reset_data)
+        self.assertNotIn("ag_reset_signal_key", safe)
         report = cli.summary({
             "source": "fresh",
             "sources": {
                 "antigravity": {"state": "ok", "error": None, "data": {"a5_pct": 86, "aw_pct": 94, "a_credits": 42}},
-                "ag_reset": {"state": "ok", "error": None, "data": cli.safe_data("ag_reset", reset_data)},
+                "ag_reset": {"state": "ok", "error": None, "data": safe},
             },
         })
         self.assertIn("antigravity: 5小时剩余 86%  每周剩余 94%  AI积分 42", report)
-        self.assertIn("ag_reset: 已重置", report)
+        self.assertIn("ag_reset: 强重置信号", report)
 
 
 if __name__ == "__main__":
