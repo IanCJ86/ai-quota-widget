@@ -653,7 +653,7 @@ def source_identity(name):
     elif name == 'antigravity':
         return snapshot_identity(antigravity_snapshot_path())
     elif name == 'ag_reset':
-        context = AG_RESET_URL + '#status-v1'
+        context = AG_RESET_URL + '#signals-v2'
     else:
         return None
     return hashlib.sha256(context.encode('utf-8')).hexdigest()
@@ -1120,7 +1120,7 @@ class App:
         self.show_radar = tk.BooleanVar(value=self._st.get("show_radar", True))
         self.menu.add_checkbutton(label="Tibo雷达（第三方站点）", variable=self.show_radar,
                                 command=self._apply_visibility)
-        self.menu.add_checkbutton(label="Antigravity 重置监测（gemini-resets.com）",
+        self.menu.add_checkbutton(label="Antigravity 雷达（第三方站点）",
                                 variable=self.show_ag_reset,
                                 command=self._apply_visibility)
         self._radar_var = tk.StringVar(value=str(self._st.get("radar_window", 24)))
@@ -2024,73 +2024,85 @@ class App:
                 "primary": primary, "secondary": secondary, "pills": pills,
             })
 
-        # 4. Antigravity (flagship Bento card: Gemini weekly + 5h/CTA + 3P pool + AI Credits + Global Reset)
+        # 4. Antigravity (compact radar strip when no agy snapshot; flagship card when connected)
         if CFG.get("show_antigravity", False):
-            a_plan = CFG.get("antigravity_plan_name") or d.get("a_plan") or ""
-            renew_a = CFG.get("renew_antigravity", "")
-            aw_reset = (_fmt_reset(d.get("aw_reset")) + " 重置") if d.get("aw_reset") else ""
             ag_connected = "antigravity" in enabled_set
-            primary = self._slot_pct("antigravity", "aw", "Gemini 每周", aw_reset, enabled_set, "待接入 agy 桥接")
-            secondary = None
-            cta = None
-            if not ag_connected:
-                cta = ("setup_agy", "接入 agy 桥接")
-            elif self.show_antigravity_5h.get():
-                a5_extra = "周满暂停" if d.get("a5_disabled") else ""
-                secondary = self._slot_pct(
-                    "antigravity", "a5", "5小时滚动",
-                    _countdown(d.get("a5_reset")) if d.get("a5_reset") else "",
-                    enabled_set, "待接入 agy", extra_note=a5_extra,
-                )
-            pills = []
-            # Compact single-pill 3P pool (Claude/GPT) — auto-hidden when absent
-            a3p_w, a3p_5 = d.get("a3p_pct"), d.get("a3p5_pct")
-            if ag_connected and CFG.get("show_antigravity_3p", True) and (a3p_w is not None or a3p_5 is not None):
-                if a3p_w is not None and a3p_5 is not None:
-                    p3_text = f"3P池 {a3p_w}% · 5h {a3p_5}%"
-                elif a3p_w is not None:
-                    p3_text = f"3P池 {a3p_w}%"
-                else:
-                    p3_text = f"3P池 5h {a3p_5}%"
-                pills.append({"text": p3_text, "tone": None})
-            # AI Credits pill — auto-hidden when absent
-            a_credits = d.get("a_credits")
-            if ag_connected and finite(a_credits):
-                c_val = f"{int(round(a_credits)):,}" if a_credits >= 10 or float(a_credits).is_integer() else f"{a_credits:.1f}"
-                c_en = d.get("a_credits_enabled")
-                c_suffix = "·开" if c_en is True else ("·关" if c_en is False else "")
-                pills.append({
-                    "text": f"AI积分 {c_val}{c_suffix}",
-                    "tone": "WARNING" if 0 < a_credits <= 10 else "ACCENT",
-                })
-            # Official global reset monitor pill (never fake forecasting!)
+            ag_radar = None
             if CFG.get("show_ag_reset", True):
                 rview = ag_reset_view(d)
                 r_stale = "ag_reset" in enabled_set and self._is_stale("ag_reset")
                 if rview and not r_stale:
-                    if rview["recent"]:
-                        r_text = f"{rview['value']} {rview['note']}"
-                        r_tone = "RADAR_DOWN" if rview["kind"] == "full" else "WARNING"
-                    elif rview["kind"] == "empty":
-                        r_text = "重置 暂无记录"
-                        r_tone = None
-                    else:
-                        r_text = f"重置 {rview['value']}·{rview['note'].split()[0]}"
-                        r_tone = "RADAR_DOWN"
+                    r_body = rview["text"]
+                    r_tone = rview["tone"]
                 elif r_stale:
                     reason = error_label(self.errors.get("ag_reset"), "ag_reset") or ag_reset_status(
                         d, "ag_reset" in self._verified)["reason"]
-                    r_text = f"重置 {reason or '旧'}"
+                    r_body = reason or "旧"
                     r_tone = None
                 else:
-                    r_text = "重置 待查询"
+                    r_body = "待查询"
                     r_tone = None
-                pills.append({"text": r_text, "tone": r_tone})
-            cards.append({
-                "id": "antigravity", "kind": "flagship", "brand": "Antigravity", "plan": a_plan,
-                "right_tag": ("续订 " + renew_a) if renew_a and renew_a != "MM-DD" else "",
-                "primary": primary, "secondary": secondary, "cta": cta, "pills": pills,
-            })
+                ag_radar = {
+                    "text": f"AG {r_body}",
+                    "compact_text": r_body,
+                    "tone": r_tone,
+                    "active": bool(rview and rview.get("active") and not r_stale),
+                }
+            if not ag_connected and ag_radar is not None:
+                cards.append({
+                    "id": "antigravity",
+                    "kind": "radar",
+                    "brand": "Antigravity",
+                    "plan": "雷达",
+                    "radar_text": ag_radar["compact_text"],
+                    "radar_tone": ag_radar["tone"],
+                    "radar_active": ag_radar["active"],
+                })
+            else:
+                a_plan = CFG.get("antigravity_plan_name") or d.get("a_plan") or ""
+                renew_a = CFG.get("renew_antigravity", "")
+                aw_reset = (_fmt_reset(d.get("aw_reset")) + " 重置") if d.get("aw_reset") else ""
+                primary = self._slot_pct("antigravity", "aw", "Gemini 每周", aw_reset, enabled_set, "待接入 agy 桥接")
+                secondary = None
+                cta = None
+                if not ag_connected:
+                    cta = ("setup_agy", "接入 agy 桥接")
+                elif self.show_antigravity_5h.get():
+                    a5_extra = "周满暂停" if d.get("a5_disabled") else ""
+                    secondary = self._slot_pct(
+                        "antigravity", "a5", "5小时滚动",
+                        _countdown(d.get("a5_reset")) if d.get("a5_reset") else "",
+                        enabled_set, "待接入 agy", extra_note=a5_extra,
+                    )
+                pills = []
+                # Compact single-pill 3P pool (Claude/GPT) — auto-hidden when absent
+                a3p_w, a3p_5 = d.get("a3p_pct"), d.get("a3p5_pct")
+                if ag_connected and CFG.get("show_antigravity_3p", True) and (a3p_w is not None or a3p_5 is not None):
+                    if a3p_w is not None and a3p_5 is not None:
+                        p3_text = f"3P池 {a3p_w}% · 5h {a3p_5}%"
+                    elif a3p_w is not None:
+                        p3_text = f"3P池 {a3p_w}%"
+                    else:
+                        p3_text = f"3P池 5h {a3p_5}%"
+                    pills.append({"text": p3_text, "tone": None})
+                # AI Credits pill — auto-hidden when absent
+                a_credits = d.get("a_credits")
+                if ag_connected and finite(a_credits):
+                    c_val = f"{int(round(a_credits)):,}" if a_credits >= 10 or float(a_credits).is_integer() else f"{a_credits:.1f}"
+                    c_en = d.get("a_credits_enabled")
+                    c_suffix = "·开" if c_en is True else ("·关" if c_en is False else "")
+                    pills.append({
+                        "text": f"AI积分 {c_val}{c_suffix}",
+                        "tone": "WARNING" if 0 < a_credits <= 10 else "ACCENT",
+                    })
+                # Forward-signal global reset radar pill (never fake cadence)
+                if ag_radar is not None:
+                    pills.append({"text": ag_radar["text"], "tone": ag_radar["tone"]})
+                cards.append({
+                    "id": "antigravity", "kind": "flagship", "brand": "Antigravity", "plan": a_plan,
+                    "right_tag": ("续订 " + renew_a) if renew_a and renew_a != "MM-DD" else "",
+                    "primary": primary, "secondary": secondary, "cta": cta, "pills": pills,
+                })
 
         # 5. DeepSeek (fintech ledger card)
         if CFG.get("show_deepseek", True):

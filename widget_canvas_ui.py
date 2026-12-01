@@ -724,6 +724,8 @@ def _render_micro(vm, p, scale, hovered):
 
         # Left brand mark + short crisp name (mathematically centered vertically on ry + 13)
         sname = _short_brand(card["brand"])
+        if kind == "radar":
+            sname = f"{sname} 雷达"
         row_cy = (ry + 13.0) * ss
         if style == "terminal":
             name_str = ">" + sname.upper()
@@ -781,6 +783,25 @@ def _render_micro(vm, p, scale, hovered):
             if pill_rows:
                 _render_pill_rows(draw, pill_rows, (M + 7) * ss, (ry + 29.5) * ss,
                                   row_step_l * ss, gap_px, f_pill, p, 4.8, 1.8, ss)
+
+        elif kind == "radar":
+            rtxt = card.get("radar_text") or "待查询"
+            rtone = card.get("radar_tone")
+            ractive = bool(card.get("radar_active"))
+            fg_hex = p.get(rtone, p["FG_DIM"]) if rtone else p["FG_DIM"]
+            f_rad = _font_for(rtxt, "mono" if style == "terminal" else "cjk", 8.2 * ss)
+            if ractive:
+                rdisp = _ellipsize(draw, rtxt, f_rad, (inner_w - 76) * ss)
+                bg_c = _tint(p["BG_WELL"], fg_hex, 0.18 if p["DARK"] else 0.12)
+                bd_c = _tint(p["BG_WELL"], fg_hex, 0.50)
+                pw_m, ph_m = _measure_pill_w(draw, rdisp, f_rad, True, 4.8, ss)
+                _draw_pill(draw, int(round(rx - pw_m)), int(round(row_cy - ph_m / 2.0)), rdisp, f_rad,
+                           bg_rgba=bg_c, fg_rgba=_rgb(fg_hex), border_rgba=bd_c,
+                           dot_rgba=_rgb(fg_hex), pad_x=4.8, pad_y=1.6, ss=ss,
+                           sharp=style in ("swiss", "terminal"))
+            else:
+                rdisp = _ellipsize(draw, rtxt, f_rad, (inner_w - 72) * ss)
+                _draw_text_mid(draw, rx, row_cy, rdisp, f_rad, _rgb(fg_hex), align="right")
 
         elif kind == "deepseek":
             rtag = card.get("right_tag") or ""
@@ -909,6 +930,9 @@ def _render_bento(vm, p, scale, hovered):
             h = 112 + (len(pill_rows) * pill_row_h + 6 if pill_rows else 0)
             layout_rows.append(("flagship", [c], h, pill_rows))
             i += 1
+        elif c["kind"] == "radar":
+            layout_rows.append(("radar", [c], 44, []))
+            i += 1
         elif c["kind"] == "deepseek":
             h = 122 if c.get("token_text") else 108
             layout_rows.append(("deepseek", [c], h, []))
@@ -1011,6 +1035,8 @@ def _render_bento(vm, p, scale, hovered):
                 _draw_bento_wide_dual(img, rcards[0], M, cur_y, inner_w, rh, p, style, ss)
             elif rkind == "flagship":
                 _draw_bento_flagship(img, rcards[0], M, cur_y, inner_w, rh, pill_rows, f_sp, pill_row_h, pill_gap, p, style, ss, hovered, hit_boxes)
+            elif rkind == "radar":
+                _draw_bento_radar(img, rcards[0], M, cur_y, inner_w, rh, p, style, ss)
             elif rkind == "deepseek":
                 _draw_bento_deepseek(img, rcards[0], M, cur_y, inner_w, rh, p, style, ss)
             cur_y += rh + GAP
@@ -1175,6 +1201,57 @@ def _draw_bento_compact_dual(img, card, x, y, w, h, p, style, ss):
                        fpct, _pct_color(fpct, fstale, brand_hex, p), p["TRACK"], style, ss)
 
 
+def _draw_bento_radar(img, card, x, y, w, h, p, style, ss):
+    brand_hex = p["BRANDS"].get(card["brand"], p["ACCENT"])
+    _draw_card_surface(img, (x * ss, y * ss, (x + w) * ss, (y + h) * ss), p, None, ss, accent_hex=brand_hex, compact=True)
+    draw = ImageDraw.Draw(img, "RGBA")
+    rtxt = card.get("radar_text") or "待查询"
+    rtone = card.get("radar_tone")
+    ractive = bool(card.get("radar_active"))
+    fg_hex = p.get(rtone, p["FG_DIM"]) if rtone else p["FG_DIM"]
+    cy = (y + h / 2.0) * ss
+
+    f_brand = _font(_label_role(style, bold=True), 11.2 * ss)
+    brand = card["brand"]
+    if style == "terminal":
+        title_str = "> " + brand.upper()
+        bw, bh = _text_size(draw, title_str, f_brand)
+        draw.text(((x + 12) * ss, cy - bh / 2 - 0.5 * ss), title_str, font=f_brand, fill=_rgb(brand_hex))
+        cur_x = (x + 12) * ss + bw + 6 * ss
+    elif style == "swiss":
+        f_inv = _font("cjk_bold", 9.4 * ss)
+        _, ph_b = _measure_pill_w(draw, brand, f_inv, False, 5.5, ss)
+        pw, _ = _draw_pill(draw, int(round((x + 12) * ss)), int(round(cy - ph_b / 2.0)),
+                           brand, f_inv, bg_rgba=_rgb(p.get("INK", p["FG_TEXT"])),
+                           fg_rgba=_rgb("#FFFFFF"), pad_x=5.5, pad_y=1.6, ss=ss, sharp=True)
+        cur_x = (x + 12) * ss + pw + 6 * ss
+    else:
+        cx = (x + 15) * ss
+        dr = 3.6 * ss
+        draw.ellipse((cx - dr, cy - dr, cx + dr, cy + dr), fill=_rgb(brand_hex))
+        bw, bh = _text_size(draw, brand, f_brand)
+        draw.text(((x + 24) * ss, cy - bh / 2 - 0.6 * ss), brand, font=f_brand, fill=_rgb(p["FG_TEXT"]))
+        cur_x = (x + 24) * ss + bw + 6 * ss
+
+    plan = card.get("plan") or "雷达"
+    f_plan = _font_for(plan, "mono" if style == "terminal" else "cjk", 8.5 * ss)
+    _, ph_p = _measure_pill_w(draw, plan, f_plan, False, 4.8, ss)
+    _draw_pill(draw, int(round(cur_x)), int(round(cy - ph_p / 2.0)), plan, f_plan,
+               bg_rgba=_tint(p["BG_CARD"], brand_hex, 0.16 if p["DARK"] else 0.10),
+               fg_rgba=_rgb(brand_hex), border_rgba=_tint(p["BG_CARD"], brand_hex, 0.42),
+               pad_x=4.8, pad_y=1.6, ss=ss, sharp=style in ("swiss", "terminal"))
+
+    f_rt = _font_for(rtxt, "mono" if style == "terminal" else "cjk", 9.0 * ss)
+    rdisp = _ellipsize(draw, rtxt, f_rt, (w - 156) * ss)
+    dot_c = _rgb(fg_hex) if ractive else None
+    bg_c = _tint(p["BG_WELL"], fg_hex, 0.18 if (ractive and p["DARK"]) else 0.12 if ractive else 0.0)
+    bd_c = _tint(p["BG_WELL"], fg_hex, 0.50) if ractive else _rgb(p["BORDER"])
+    pw_r, ph_r = _measure_pill_w(draw, rdisp, f_rt, bool(dot_c), 6.0, ss)
+    _draw_pill(draw, int(round((x + w - 12) * ss - pw_r)), int(round(cy - ph_r / 2.0)),
+               rdisp, f_rt, bg_rgba=bg_c, fg_rgba=_rgb(fg_hex), border_rgba=bd_c,
+               dot_rgba=dot_c, pad_x=6.0, pad_y=2.0, ss=ss, sharp=style in ("swiss", "terminal"))
+
+
 def _draw_bento_deepseek(img, card, x, y, w, h, p, style, ss):
     brand_hex = p["BRANDS"].get("DeepSeek", p["ACCENT"])
     _draw_card_surface(img, (x * ss, y * ss, (x + w) * ss, (y + h) * ss), p, None, ss, accent_hex=brand_hex)
@@ -1228,6 +1305,8 @@ def _render_dock(vm, p, scale, hovered):
         elif kind == "flagship":
             # Wider if it has pills (e.g. Codex vouchers + Tibo radar)
             mw = 188 if card.get("pills") else 148
+        elif kind == "radar":
+            mw = 144
         elif kind == "deepseek":
             mw = 166
         else:
@@ -1362,6 +1441,24 @@ def _render_dock(vm, p, scale, hovered):
                 line_txt = _ellipsize(draw, item["text"], f_sub, (mw - 16) * ss)
                 draw.text(((cur_x + 8) * ss, sy * ss), line_txt, font=f_sub, fill=_rgb(fg_hex))
                 sy += 12.2
+
+        elif kind == "radar":
+            rtxt = card.get("radar_text") or "待查询"
+            rtone = card.get("radar_tone")
+            ractive = bool(card.get("radar_active"))
+            fg_hex = p.get(rtone, p["FG_DIM"]) if rtone else p["FG_DIM"]
+            draw.text(((cur_x + 8) * ss, (M + 26) * ss), "重置雷达", font=f_sub, fill=_rgb(p["FG_DIM"]))
+            f_rad = _font_for(rtxt, "mono" if style == "terminal" else "cjk", 9.0 * ss)
+            rdisp = _ellipsize(draw, rtxt, f_rad, (mw - 20) * ss)
+            if ractive:
+                bg_c = _tint(p["BG_WELL"], fg_hex, 0.18 if p["DARK"] else 0.12)
+                bd_c = _tint(p["BG_WELL"], fg_hex, 0.50)
+                _draw_pill(draw, int(round((cur_x + 8) * ss)), int(round((M + 44) * ss)), rdisp, f_rad,
+                           bg_rgba=bg_c, fg_rgba=_rgb(fg_hex), border_rgba=bd_c,
+                           dot_rgba=_rgb(fg_hex), pad_x=5.0, pad_y=1.8, ss=ss,
+                           sharp=style in ("swiss", "terminal"))
+            else:
+                draw.text(((cur_x + 8) * ss, (M + 46) * ss), rdisp, font=f_rad, fill=_rgb(fg_hex))
 
         elif kind == "deepseek":
             rtag = card.get("right_tag") or ""

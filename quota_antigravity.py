@@ -19,7 +19,9 @@ AG_CLI_SETTINGS = os.path.join(AG_CLI_DIR, "settings.json")
 AG_EXE_CANDIDATES = [
     os.path.expandvars(r"%LOCALAPPDATA%\agy\bin\agy.exe"),
 ]
-AG_RESET_PHASES = ("recorded", "empty")
+AG_RESET_PHASES = ("scheduled", "watch", "expired", "quiet", "completed")
+AG_WATCH_LEVELS = ("elevated", "strong")
+AG_SCHEDULE_STATUSES = ("pending", "awaiting_confirmation")
 AG_RESET_TYPES = ("full", "partial", "banked")
 AG_RESET_VERIFICATIONS = ("confirmed", "provisional", "unverified")
 AG_MAX_SNAPSHOT_BYTES = 256 * 1024
@@ -64,11 +66,11 @@ def _sanitize_token(value, allowed=None, limit=24, default=""):
 
 
 def parse_ag_reset(payload, now=None):
-    """Parse public gemini-resets.com/api/v1/status JSON without fake forecasting.
+    """Parse public gemini-resets.com/api/v1/status forward signals & resets.
 
-    Cadence stats such as avg_interval_days are intentionally ignored so
-    historical intervals can never be presented as a reset forecast.
-    Raw social text and URLs are never persisted.
+    Mirrors quota_radar.py: only explicit scheduled_reset / active_watch signals
+    trigger forward alerts; historical cadence stats such as avg_interval_days
+    are intentionally ignored. Raw social text and URLs are never persisted.
     """
     now = time.time() if now is None else now
     if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
@@ -76,65 +78,213 @@ def parse_ag_reset(payload, now=None):
     data = payload["data"]
     meta = _mapping(payload.get("meta"))
     generated = _stamp(meta.get("generated_at"))
+
     latest = data.get("latest_reset")
-    if latest is None:
-        return {
-            "ag_reset_phase": "empty",
-            "ag_reset_at": None,
-            "ag_reset_type": None,
-            "ag_reset_scope": None,
-            "ag_reset_verified": None,
-            "ag_reset_updated": generated,
-            "ag_reset_checked_at": now,
-        }
-    if not isinstance(latest, dict):
-        raise ValueError("invalid antigravity latest_reset")
-    reset_at = _stamp(latest.get("announced_at"))
-    if reset_at is None or reset_at > now + 300:
-        raise ValueError("invalid antigravity reset time")
-    reset_type = _sanitize_token(latest.get("reset_type"), AG_RESET_TYPES)
-    if not reset_type:
-        raise ValueError("invalid antigravity reset type")
-    scope = _sanitize_token(latest.get("scope"), default="all") or "all"
-    verified = _sanitize_token(latest.get("verification"), AG_RESET_VERIFICATIONS, default="unverified")
+    reset_at = reset_type = scope = verified = None
+    latest_id = None
+    if latest is not None:
+        if not isinstance(latest, dict):
+            raise ValueError("invalid antigravity latest_reset")
+        reset_at = _stamp(latest.get("announced_at"))
+        if reset_at is None or reset_at > now + 300:
+            raise ValueError("invalid antigravity reset time")
+        reset_type = _sanitize_token(latest.get("reset_type"), AG_RESET_TYPES)
+        if not reset_type:
+            raise ValueError("invalid antigravity reset type")
+        scope = _sanitize_token(latest.get("scope"), default="all") or "all"
+        verified = _sanitize_token(latest.get("verification"), AG_RESET_VERIFICATIONS, default="unverified")
+        latest_id = latest.get("id")
+
+    scheduled = data.get("scheduled_reset")
+    watch = data.get("active_watch")
+    phase = "quiet"
+    level = None
+    signal_type = None
+    signal_at = None
+    scheduled_at = None
+    expires_at = None
+    review_at = None
+    identity = None
+
+    if scheduled is not None:
+        if not isinstance(scheduled, dict):
+            raise ValueError("invalid antigravity scheduled_reset")
+        scheduled_at = _stamp(scheduled.get("scheduled_for"))
+        if scheduled_at is None:
+            raise ValueError("invalid antigravity scheduled time")
+        signal_at = _stamp(scheduled.get("observed_at"))
+        if signal_at is None or signal_at > now + 300:
+            raise ValueError("invalid antigravity signal time")
+        signal_type = _sanitize_token(scheduled.get("reset_type"), AG_RESET_TYPES)
+        if not signal_type:
+            raise ValueError("invalid antigravity scheduled type")
+        raw_status = scheduled.get("status")
+        if raw_status is None:
+            sched_status = "pending"
+        else:
+            sched_status = _sanitize_token(raw_status, AG_SCHEDULE_STATUSES)
+            if not sched_status:
+                raise ValueError("invalid antigravity scheduled status")
+        identity = scheduled.get("tweet_id") or scheduled.get("id")
+        expires_at = scheduled_at + 2 * 3600
+        phase = "expired" if (sched_status == "awaiting_confirmation" or now >= expires_at) else "scheduled"
+    elif watch is not None:
+        if not isinstance(watch, dict):
+            raise ValueError("invalid antigravity active_watch")
+        level = _sanitize_token(watch.get("level"), AG_WATCH_LEVELS)
+        if not level:
+            raise ValueError("invalid antigravity watch level")
+        signal_at = _stamp(watch.get("observed_at"))
+        if signal_at is None or signal_at > now + 300:
+            raise ValueError("invalid antigravity signal time")
+        signal_type = _sanitize_token(watch.get("reset_type"), AG_RESET_TYPES)
+        if not signal_type:
+            raise ValueError("invalid antigravity watch type")
+        if watch.get("expires_at") is not None:
+            expires_at = _stamp(watch.get("expires_at"))
+            if expires_at is None:
+                raise ValueError("invalid antigravity watch expiry")
+        else:
+            review_at = signal_at + 48 * 3600
+        identity = watch.get("tweet_id") or watch.get("id")
+        phase = "expired" if (expires_at is not None and now >= expires_at) else "watch"
+
+    # A confirmed reset landing after the signal (or within 24h while quiet)
+    # completes the cycle and clears stale watch/schedule alerts.
+    if reset_at is not None and (
+        (signal_at is not None and reset_at >= signal_at)
+        or (phase == "quiet" and now - reset_at <= 86400)
+    ):
+        phase = "completed"
+        level = None
+        scheduled_at = None
+        expires_at = None
+        review_at = None
+        signal_type = reset_type
+        identity = latest_id
+    elif phase in ("scheduled", "watch"):
+        reset_type = signal_type
+    else:
+        level = None
+        scheduled_at = None
+        if phase == "expired":
+            reset_type = signal_type
+
+    key_seed = f"{phase}:{identity}:{signal_at if signal_at is not None else reset_at}"
+    signal_key = hashlib.sha256(key_seed.encode("utf-8")).hexdigest()
     return {
-        "ag_reset_phase": "recorded",
-        "ag_reset_at": reset_at,
+        "ag_reset_phase": phase,
+        "ag_reset_level": level,
         "ag_reset_type": reset_type,
         "ag_reset_scope": scope,
         "ag_reset_verified": verified,
+        "ag_reset_signal_at": signal_at,
+        "ag_reset_scheduled_at": scheduled_at,
+        "ag_reset_expires_at": expires_at,
+        "ag_reset_review_at": review_at,
+        "ag_reset_at": reset_at,
+        "ag_reset_signal_key": signal_key,
         "ag_reset_updated": generated,
         "ag_reset_checked_at": now,
     }
 
 
 def ag_reset_view(data, now=None):
-    """Pure clock-driven view of the latest official Antigravity global reset."""
+    """Pure clock-driven view of Antigravity reset radar (no fake cadence)."""
     now = time.time() if now is None else now
     phase = data.get("ag_reset_phase")
     if phase not in AG_RESET_PHASES:
         return None
+    if phase in ("scheduled", "watch"):
+        expires_at = _stamp(data.get("ag_reset_expires_at"))
+        review_at = _stamp(data.get("ag_reset_review_at"))
+        if expires_at is not None and now >= expires_at:
+            phase = "expired"
+        elif review_at is not None and now >= review_at:
+            phase = "review"
     reset_at = _stamp(data.get("ag_reset_at"))
-    if phase == "empty" or reset_at is None:
-        return {"recent": False, "kind": "empty", "value": "--", "note": "暂无记录"}
+    if phase == "completed" and (reset_at is None or now - reset_at > 86400):
+        phase = "quiet"
+
     reset_type = data.get("ag_reset_type") or "full"
-    elapsed = max(0.0, now - reset_at)
-    local = datetime.fromtimestamp(reset_at).astimezone()
-    if elapsed <= 86400:
+    level = data.get("ag_reset_level")
+
+    if phase == "scheduled":
+        sched_at = _stamp(data.get("ag_reset_scheduled_at"))
+        when = datetime.fromtimestamp(sched_at).astimezone().strftime("%m-%d %H:%M") if sched_at else ""
+        label = "发券预告" if reset_type == "banked" else "预告"
+        text = f"{label} {when}".strip()
+        return {
+            "phase": "scheduled",
+            "level": None,
+            "reset_type": reset_type,
+            "active": True,
+            "tone": "WARNING",
+            "value": label,
+            "note": when or "已排期",
+            "text": text,
+        }
+    if phase == "watch":
+        if level == "strong":
+            label = "强发券信号" if reset_type == "banked" else "强重置信号"
+            tone = "WARNING"
+        else:
+            label = "发券线索" if reset_type == "banked" else "重置线索"
+            tone = "ACCENT"
+        return {
+            "phase": "watch",
+            "level": level,
+            "reset_type": reset_type,
+            "active": True,
+            "tone": tone,
+            "value": label,
+            "note": label,
+            "text": label,
+        }
+    if phase == "expired":
+        return {
+            "phase": "expired",
+            "level": None,
+            "reset_type": reset_type,
+            "active": False,
+            "tone": None,
+            "value": "待确认",
+            "note": "待确认",
+            "text": "待确认",
+        }
+    if phase == "review":
+        return {
+            "phase": "review",
+            "level": None,
+            "reset_type": reset_type,
+            "active": False,
+            "tone": None,
+            "value": "预告待核验",
+            "note": "预告待核验",
+            "text": "预告待核验",
+        }
+    if phase == "completed":
+        local = datetime.fromtimestamp(reset_at).astimezone().strftime("%m-%d %H:%M")
         label = {"full": "已重置", "partial": "部分重置", "banked": "已发券"}.get(reset_type, "已重置")
         return {
-            "recent": True,
-            "kind": reset_type,
+            "phase": "completed",
+            "level": None,
+            "reset_type": reset_type,
+            "active": False,
+            "tone": "RADAR_DOWN",
             "value": label,
-            "note": local.strftime("%m-%d %H:%M"),
+            "note": local,
+            "text": f"{label} {local}",
         }
-    days = max(1, int(elapsed // 86400))
-    tag = {"full": "全员", "partial": "部分", "banked": "发券"}.get(reset_type, "重置")
     return {
-        "recent": False,
-        "kind": "history",
-        "value": f"{days}天前",
-        "note": f"{local.strftime('%m-%d')} {tag}",
+        "phase": "quiet",
+        "level": None,
+        "reset_type": reset_type,
+        "active": False,
+        "tone": None,
+        "value": "暂无预告",
+        "note": "暂无预告",
+        "text": "暂无预告",
     }
 
 

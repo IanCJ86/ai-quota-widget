@@ -241,8 +241,10 @@ def validate_result(name, data):
         'antigravity': ('a5_pct','a5_reset','a5_disabled','aw_pct','aw_reset',
                         'a3p_pct','a3p_reset','a3p5_pct','a3p5_reset',
                         'a_credits','a_credits_enabled','a_plan','a_captured_at'),
-        'ag_reset': ('ag_reset_phase','ag_reset_at','ag_reset_type','ag_reset_scope',
-                     'ag_reset_verified','ag_reset_updated','ag_reset_checked_at'),
+        'ag_reset': ('ag_reset_phase','ag_reset_level','ag_reset_at','ag_reset_type','ag_reset_scope',
+                     'ag_reset_verified','ag_reset_signal_at','ag_reset_scheduled_at',
+                     'ag_reset_expires_at','ag_reset_review_at','ag_reset_signal_key',
+                     'ag_reset_updated','ag_reset_checked_at'),
         'tokens': ('ds_tokens_total','ds_tokens_fresh','ds_tokens_day'),
     }[name]
     data = {k: v for k, v in data.items() if k in fields}
@@ -264,7 +266,7 @@ def validate_result(name, data):
             if not isinstance(value, list) or len(value) > 10000 or any(
                     not isinstance(v, str) or len(v) != 64 or any(c not in '0123456789abcdef' for c in v) for v in value):
                 raise ValueError('invalid voucher fingerprints')
-        elif key in ('cr_credit_scope', 'cr_main_signal_key'):
+        elif key in ('cr_credit_scope', 'cr_main_signal_key', 'ag_reset_signal_key'):
             if not isinstance(value, str) or len(value) != 64 or any(c not in '0123456789abcdef' for c in value):
                 raise ValueError('invalid account scope')
         elif key == 'cr_main_phase':
@@ -275,6 +277,10 @@ def validate_result(name, data):
             from quota_antigravity import AG_RESET_PHASES
             if value not in AG_RESET_PHASES:
                 raise ValueError('invalid antigravity reset phase')
+        elif key == 'ag_reset_level':
+            from quota_antigravity import AG_WATCH_LEVELS
+            if value not in AG_WATCH_LEVELS:
+                raise ValueError('invalid antigravity watch level')
         elif key == 'ag_reset_type':
             from quota_antigravity import AG_RESET_TYPES
             if value not in AG_RESET_TYPES:
