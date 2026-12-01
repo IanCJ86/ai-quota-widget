@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.8.1 — 2026-12-02
+
+- 升级 **Antigravity 重置雷达**（`gemini-resets.com/api/v1/status`），全面对齐 Tibo 雷达的前瞻信号生命周期：
+  - 解析 `scheduled_reset`（明确排期预告 → `预告 MM-DD HH:MM`，超时自动转 `待确认`）与 `active_watch`（官方前兆线索 → `强重置信号` / `重置线索`，严格按 `expires_at` 或 48h 核验期自动失效）；
+  - 确认重置落地后仅在 24 小时内显示 `已重置 MM-DD HH:MM`，满 24 小时自动归于静默 `暂无预告`，彻底移除无意义的“X天前”与历史间隔规律；不落盘原始社交文本与链接。
+- 未配置个人额度快照时，Antigravity 雷达在三种形态（极简微窗 `28px` 单行、卡片驾驶舱 `44px` 横条、横向贴边条紧凑模块）下均以纯雷达紧凑条呈现，不占用空白占位卡；右键菜单同步更名为「Antigravity 雷达（第三方站点）」。
+
+AI-Agent: Antigravity (Gemini)
+
 ## v1.8.0 — 2026-12-01
 
 - 新增 **Antigravity** 账户卡片与官方全员重置监测：
